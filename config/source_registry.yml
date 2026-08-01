@@ -988,6 +988,16 @@ sources:
     priority: 64
     enabled: true
     notes: "从 tech-news-digest 默认源导入。 AI interviews and analysis 用于扩展候选池；仍需去重、软文过滤和证据强度评分。"
+  - id: rss-yage-deep-news
+    name: "Deep News（鸭哥）"
+    type: rss
+    url: "https://yage.ai/share/feed.xml"
+    directions: [macro_ai, ai_agents]
+    language_hint: zh
+    priority: 64
+    enabled: true
+    include_any: [AI Agent, agent, 大模型, 模型, 推理, Cursor, Codex, Claude, OpenAI, Anthropic, Manus, LLM]
+    notes: "Superlinear Academy 的中文深度分析源，站点声明内容为 100% AI 生成；用于发现机制判断和原始引用线索，关键事实必须回溯一手来源交叉验证。"
   - id: tnd-minimaxir-rss
     name: "minimaxir (Max Woolf)"
     type: rss

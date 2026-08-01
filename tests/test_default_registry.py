@@ -13,6 +13,8 @@ def test_default_registry_loads_large_candidate_pool() -> None:
     assert registry.get("manual-youtube-transcripts").type == "manual"
     assert registry.get("tnd-youtube-karpathy").type == "youtube"
     assert registry.get("tnd-reddit-machinelearning").type == "reddit"
+    assert registry.get("rss-yage-deep-news").url == "https://yage.ai/share/feed.xml"
+    assert "100% AI 生成" in registry.get("rss-yage-deep-news").notes
     assert registry.get("tnd-sama-twitter").type == "x"
     assert registry.get("tnd-solidity-github").type == "github"
     assert registry.get("tnd-solidity-github").priority < 45
