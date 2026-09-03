@@ -41,7 +41,8 @@ def test_candidate_packet_is_staging_input_not_final_report() -> None:
     assert "推荐理由必须说明具体信息增量" in markdown
     assert "候选目标：70 条（7 个方向，每组目标 10 条）" in markdown
     assert payload["status"] == "staging_requires_codex_processing"
-    assert payload["processing_protocol"]["version"] == "deep_reading_v1"
+    assert payload["processing_protocol"]["version"] == "deep_reading_v2"
+    assert payload["processing_protocol"]["quality_contract"] == "config/processing_prompt.md"
     assert payload["processing_protocol"]["required_sections"] == ["核心阅读区", "深度阅读区", "证据区"]
     assert payload["processing_protocol"]["link_contract"]["core_to_deep"] == "C -> D"
     assert payload["processing_protocol"]["link_contract"]["deep_to_evidence"] == "D -> E"

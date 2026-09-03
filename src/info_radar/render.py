@@ -9,7 +9,8 @@ from info_radar.directions import DIRECTION_PREFIX, DIRECTIONS
 
 
 PROCESSING_PROTOCOL = {
-    "version": "deep_reading_v1",
+    "version": "deep_reading_v2",
+    "quality_contract": "config/processing_prompt.md",
     "required_sections": ["核心阅读区", "深度阅读区", "证据区"],
     "link_contract": {
         "core_to_deep": "C -> D",
@@ -175,6 +176,7 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "## Codex 加工任务",
         "",
         "- 这是 staging 候选包，不是最终日报。",
+        "- 正式加工前必须完整读取 config/processing_prompt.md，并以 2026-08-19 信息雷达作为可读性基线。",
         "- 不要把本候选包原样写入 Obsidian。",
         "- 最终 Obsidian 晨报必须分成「核心阅读区」「深度阅读区」「证据区」。",
         "- 核心阅读区只服务每天早上快速阅读：只放中文、加工提炼后的重点判断，不放原始摘录。",
@@ -191,6 +193,9 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "- 每条核心观点写成 100-200 字中文 abstract：讲清楚发生了什么、为什么新或重要、对方向/决策意味着什么，逻辑闭合、故事完整。",
         "- 推荐理由必须说明具体信息增量、决策关系和后续动作，不要写“与方向相关、证据类型为论文”这类车轱辘话。",
         "- 请合并重复论述，删除软文/广告/低信息增量内容，把英文材料压缩成中文判断。",
+        "- C/D/E 三层用户可见标题都必须中文化；英文原标题只保留在证据卡的 `原文标题` 字段。",
+        "- 禁止 `该来源围绕`、`提供新的可核验线索`、`适合进入今日决策阅读` 等跨卡套话。",
+        "- 禁止把 Full Changelog、What's Changed、HTML 或原始 Markdown 直接粘进加工区。",
         "",
         "## 深度阅读加工协议",
         "",
@@ -236,6 +241,7 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "## 证据区",
         "",
         "### E1. 原始证据标题",
+        "- 原文标题：Original source title",
         "- 原文：[source](https://example.com)",
         "- 来源分类：学术论文|播客/访谈|个人观点|企业发布|开源项目|安全公告|新闻/政策|其他",
         "- 来源类型：...",

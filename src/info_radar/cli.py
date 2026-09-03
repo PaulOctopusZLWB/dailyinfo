@@ -105,6 +105,24 @@ def main(argv=None):
                 )
             )
             return 0
+        if args.command == "validate":
+            report_date = args.date or today_shanghai()
+            final_markdown = args.final_file.read_text(encoding="utf-8")
+            validate_processed_morning_brief(final_markdown)
+            report = parse_published_report(final_markdown, report_date=report_date)
+            print(
+                json.dumps(
+                    {
+                        "status": "quality_gate_passed",
+                        "date": report_date,
+                        "core_items": len(report.core_items),
+                        "deep_items": len(report.deep_items),
+                        "evidence_items": len(report.evidence_items),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 0
         if args.command == "web":
             import uvicorn
 
@@ -153,6 +171,12 @@ def build_parser():
     publish_parser.add_argument("--web-output-dir", type=Path, default=configured_web_output_dir)
     publish_parser.add_argument("--candidate-json", type=Path, default=None)
     publish_parser.add_argument("--registry", type=Path, default=Path("config/source_registry.yml"))
+
+    validate_parser = subparsers.add_parser(
+        "validate", help="Run the Chinese readability and structure gate without publishing."
+    )
+    validate_parser.add_argument("--date", default=None)
+    validate_parser.add_argument("--final-file", type=Path, required=True)
 
     web_parser = subparsers.add_parser("web", help="Serve the reader-facing internal web page and read-only API.")
     web_parser.add_argument("--host", default="127.0.0.1")

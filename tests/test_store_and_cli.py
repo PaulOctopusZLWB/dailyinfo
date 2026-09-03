@@ -43,6 +43,14 @@ def test_build_parser_uses_persistent_runtime_paths_from_environment(tmp_path: P
     assert publish_args.web_output_dir == web_output_dir
 
 
+def test_validate_parser_accepts_processed_file(tmp_path: Path) -> None:
+    report = tmp_path / "processed.md"
+    validate_args = build_parser().parse_args(["validate", "--final-file", str(report)])
+
+    assert validate_args.command == "validate"
+    assert validate_args.final_file == report
+
+
 def test_cli_run_generates_candidate_packet_without_obsidian_report(tmp_path: Path) -> None:
     registry_file = tmp_path / "registry.yml"
     imports_dir = tmp_path / "imports"
@@ -249,13 +257,14 @@ def test_cli_publish_writes_processed_markdown_to_obsidian(tmp_path: Path) -> No
     final_file.write_text(
         "# 2026-07-01 信息雷达晨报\n\n"
         "## 核心阅读区\n\n"
-        "### 1. Agent 工作流开始从脚本集合变成可评测的软件工程系统 [[#D1. Agent workflow repo|「link」]]\n"
+        "### 1. Agent 工作流开始从脚本集合变成可评测的软件工程系统 [[#D1. Agent 工作流需要暴露执行证据|「link」]]\n"
         "过去一天的候选源显示，agent 领域的增量不在单个工具发布，而在工作流可验证性：浏览器自动化、沙盒运行、表格端到端 benchmark 和 provider 兼容性问题同时出现。"
         "这说明 agent 工程正在从演示能力转向可复现、可审计、可迁移的系统能力。对我们来说，值得跟进的是哪些能力已经能沉淀成 FDE/个人工作流里的稳定接口，而不是继续追逐单点 demo。\n\n"
         "推荐理由：这条线索把多个候选源合并成一个判断，具体增量是 agent 的评价对象从“能否完成任务”转向“能否在受控环境里稳定完成复杂业务工作流”。这会影响我们后续选择 agent 库、设计本地自动化和构建晨报加工层的方式。\n\n"
         "## 深度阅读区\n\n"
-        "### D1. Agent workflow repo [[#E1. Agent 工作流证据|「证据」]]\n"
-        "这个来源的价值不在于又提供了一个 agent demo，而在于它把 agent 工作流作为可运行、可复现、可调试的软件对象来组织。它暗示后续 agent 选型不能只看任务完成率，还要看轨迹记录、环境隔离、失败定位和依赖边界是否能被工程化沉淀。对我们的决策意义是：FDE 和晨报加工层都应优先选择能暴露执行证据的 agent 框架。\n\n"
+        "### D1. Agent 工作流需要暴露执行证据 [[#E1. Agent 工作流证据|「证据」]]\n"
+        "核心论点：这个来源把 Agent 工作流作为可运行、可复现、可调试的软件对象来组织，重点不是增加一个演示，而是暴露轨迹、环境与失败状态。\n\n"
+        "对我们的影响：后续 Agent 选型不能只看任务完成率，还要看轨迹记录、环境隔离、失败定位和依赖边界能否工程化沉淀。FDE 和晨报加工层都应优先选择能暴露执行证据的框架。\n\n"
         "- 推荐理由：它把“agent 能力”落到了可验证工程接口上，可直接影响库选型和系统边界设计。\n"
         "- 证据强度：medium，来源是项目材料，需要后续用 issue、release 和真实任务验证。\n"
         "- 风险提示：未见明显风险。\n\n"
@@ -301,7 +310,7 @@ def test_cli_publish_writes_processed_markdown_to_obsidian(tmp_path: Path) -> No
     assert "## 核心阅读区" in report
     assert "## 深度阅读区" in report
     assert "## 证据区" in report
-    assert "[[#D1. Agent workflow repo|「link」]]" in report
+    assert "[[#D1. Agent 工作流需要暴露执行证据|「link」]]" in report
     assert "[[#E1. Agent 工作流证据|「证据」]]" in report
     assert "agent 工程正在从演示能力转向可复现、可审计、可迁移的系统能力" in report
 

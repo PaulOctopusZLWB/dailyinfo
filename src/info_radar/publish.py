@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 
@@ -12,6 +13,29 @@ FORBIDDEN_CORE_MARKERS = (
     "核心论述：围绕",
     "值得推荐：它与",
     "证据类型为",
+    "该来源围绕",
+    "提供新的可核验线索",
+    "当前结论只覆盖候选材料呈现的事实",
+    "它能转化为明确的核验动作",
+    "适合进入今日决策阅读",
+    "该来源提供可追溯的单源增量",
+    "后续动作是回到原文核机制",
+    "提出了一个值得跟踪的方向",
+)
+RAW_SOURCE_MARKERS = (
+    "Full Changelog:",
+    "## What's Changed",
+    "### Features",
+    "### Bug Fixes",
+    "<p>",
+    "</p>",
+)
+REQUIRED_DEEP_FIELDS = (
+    "核心论点：",
+    "对我们的影响：",
+    "- 推荐理由：",
+    "- 证据强度：",
+    "- 风险提示：",
 )
 CORE_ENTRY_HEADING_RE = re.compile(r"^###\s+\d+\.\s+.+$", re.MULTILINE)
 CORE_ENTRY_BLOCK_RE = re.compile(
@@ -19,6 +43,11 @@ CORE_ENTRY_BLOCK_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 DEEP_ENTRY_HEADING_RE = re.compile(r"^###\s+D\d+\.\s+.+$", re.MULTILINE)
+DEEP_ENTRY_BLOCK_RE = re.compile(
+    r"^(###\s+D\d+\.\s+[^\n]+)(.*?)(?=^###\s+D\d+\.|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+EVIDENCE_ENTRY_HEADING_RE = re.compile(r"^###\s+E\d+\.\s+.+$", re.MULTILINE)
 CLICKABLE_LINK_RE = re.compile(r"(\[「link」\]\([^)]+\)|\[\[[^\]]+\|「link」\]\])")
 CORE_TO_DEEP_LINK_RE = re.compile(r"(\[「link」\]\(#D\d+[^)]*\)|\[\[#D\d+[^\]]*\|「link」\]\])")
 DEEP_LINK_ID_RE = re.compile(r"(\[\[[^\]]*#(D\d+)[^\]]*\]\]|\[[^\]]+\]\(#(D\d+)[^)]*\))")
@@ -75,6 +104,72 @@ def validate_processed_morning_brief(markdown: str) -> None:
     ]
     if deep_headings_without_evidence_link:
         raise PublishValidationError("深度阅读区条目缺少可点击「证据」链接")
+
+    _validate_localized_headings(core, deep, evidence)
+    _validate_core_blocks(core)
+    _validate_deep_blocks(deep)
+    _validate_no_raw_source_dump(core, deep)
+    _validate_no_repeated_boilerplate(core, deep)
+
+
+def _validate_localized_headings(core: str, deep: str, evidence: str) -> None:
+    headings = (
+        [("核心阅读区", heading) for heading in CORE_ENTRY_HEADING_RE.findall(core)]
+        + [("深度阅读区", heading) for heading in DEEP_ENTRY_HEADING_RE.findall(deep)]
+        + [("证据区", heading) for heading in EVIDENCE_ENTRY_HEADING_RE.findall(evidence)]
+    )
+    for section, heading in headings:
+        visible = heading.split("[[#", 1)[0]
+        visible = re.sub(r"^###\s+(?:D|E)?\d+\.\s+", "", visible).strip()
+        chinese = len(re.findall(r"[\u4e00-\u9fff]", visible))
+        latin = len(re.findall(r"[A-Za-z]", visible))
+        if chinese < 4 or (latin and chinese / (chinese + latin) < 0.25):
+            raise PublishValidationError(f"{section}标题必须中文化并写成判断：{visible}")
+
+
+def _validate_core_blocks(core: str) -> None:
+    blocks = CORE_ENTRY_BLOCK_RE.findall(core)
+    if not blocks:
+        raise PublishValidationError("核心阅读区缺少编号条目")
+    for heading, number, body in blocks:
+        chinese = len(re.findall(r"[\u4e00-\u9fff]", body))
+        if chinese < 45:
+            raise PublishValidationError(f"核心阅读区第 {number} 条中文论述不足")
+
+
+def _validate_deep_blocks(deep: str) -> None:
+    blocks = DEEP_ENTRY_BLOCK_RE.findall(deep)
+    if not blocks:
+        raise PublishValidationError("深度阅读区缺少 D 编号条目")
+    for heading, body in blocks:
+        deep_id_match = re.search(r"###\s+(D\d+)\.", heading)
+        deep_id = deep_id_match.group(1) if deep_id_match else "未知"
+        missing = [field for field in REQUIRED_DEEP_FIELDS if field not in body]
+        if missing:
+            raise PublishValidationError(f"深度阅读区 {deep_id} 缺少字段：{', '.join(missing)}")
+        chinese = len(re.findall(r"[\u4e00-\u9fff]", body))
+        if chinese < 70:
+            raise PublishValidationError(f"深度阅读区 {deep_id} 中文提炼不足")
+
+
+def _validate_no_raw_source_dump(core: str, deep: str) -> None:
+    leaked = [marker for marker in RAW_SOURCE_MARKERS if marker in core or marker in deep]
+    if leaked:
+        raise PublishValidationError(f"加工区包含原始网页或 changelog 片段：{', '.join(leaked)}")
+
+
+def _validate_no_repeated_boilerplate(core: str, deep: str) -> None:
+    payloads: list[str] = []
+    for raw_line in (core + "\n" + deep).splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line or line.startswith("###") or line.startswith("深读入口："):
+            continue
+        line = re.sub(r"^(?:核心论点|对我们的影响|推荐理由)：\s*", "", line)
+        if len(line) >= 28 and len(re.findall(r"[\u4e00-\u9fff]", line)) >= 16:
+            payloads.append(line)
+    repeated = [text for text, count in Counter(payloads).items() if count >= 3]
+    if repeated:
+        raise PublishValidationError(f"加工区存在跨卡片重复套话：{repeated[0][:60]}")
 
 
 def _validate_section_order(markdown: str) -> None:

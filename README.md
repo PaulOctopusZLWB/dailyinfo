@@ -4,7 +4,7 @@ Info Radar v0 是一个本地优先的手动决策雷达。它读取候选源池
 
 仓库只归档服务代码、源注册表、测试、前端读者页和运维脚本；真实 token、已发布 JSON、阅读行为日志、候选包和业务日报都留在本机 `.env` 或 `.info_radar/`，不会提交到 git。
 
-正式日报不由 `run` 直接生成。日报必须经过 Codex/LLM/人工二次加工后，再用 `publish` 写入本机配置的输出目录。
+正式日报不由 `run` 直接生成。日报必须经过 Codex/LLM/人工二次加工后，再用 `publish` 写入本机配置的输出目录。正式加工必须遵守 `config/processing_prompt.md`；它定义中文化、可读性和反套话质量门。
 
 ## Bootstrap
 
@@ -42,6 +42,7 @@ uv run info-radar run --date 2026-07-01
 加工后的 Markdown 才能发布到 Obsidian：
 
 ```bash
+uv run info-radar validate --date 2026-07-01 --final-file path/to/processed.md
 uv run info-radar publish --date 2026-07-01 --final-file path/to/processed.md --output-dir "$INFO_RADAR_OUTPUT_DIR"
 ```
 
@@ -55,6 +56,8 @@ uv run info-radar publish --date 2026-07-01 --final-file path/to/processed.md --
 - 证据区只做回溯，保留原始 URL、来源类型、发布时间、软文风险和重复/聚类信息。
 - 链接链路必须是 `核心阅读区 -> 深度阅读区 -> 证据区 -> 原文 URL`：核心标题用 `[[#D1. ...|「link」]]` 指向深读卡，深读标题用 `[[#E1. ...|「证据」]]` 指向证据卡。
 - 每条核心判断最多显性关联 3 个深度阅读 D 卡；超过 3 个时必须拆成多个核心判断。
+- C/D/E 三层用户可见标题必须是中文判断；英文原标题只放在证据区的 `原文标题` 字段。
+- 禁止跨卡复用通用套话，也禁止把 changelog、HTML 或原始 Markdown 片段直接写入加工区。
 
 只渲染手工导入、不做网络抓取：
 
