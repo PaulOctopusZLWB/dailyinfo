@@ -32,7 +32,9 @@ def test_publish_rejects_core_entries_with_more_than_three_explicit_deep_links()
         "### E3. Agent 平台稳定性\n"
         "- 来源：https://example.com/agent-stability\n\n"
         "### E4. Agent 成本控制\n"
-        "- 来源：https://example.com/agent-cost\n"
+        "- 来源：https://example.com/agent-cost\n\n"
+        "## 数据截止与发布校验\n\n"
+        "- 本文是测试快照。\n"
     )
 
     with pytest.raises(PublishValidationError, match="最多显性关联 3 个"):
@@ -59,11 +61,15 @@ def _valid_report(*, core_title: str = "Agent 运行边界需要显式验收", d
         f"{deep_body}\n\n"
         "## 证据区\n\n"
         "### E1. 失败终态不能折叠为空响应\n"
+        "- 原文标题：Agent runtime failure state\n"
         "- 原文：[source](https://example.com/agent-runtime)\n"
         "- 来源分类：开源项目\n"
         "- 来源类型：issue\n"
         "- 发布时间：2026-09-03\n"
-        "- 软文风险：未见明显风险\n"
+        "- 方向：最佳使用 AI agent 的 GitHub 库、方法论、认知、讨论、重要观点\n"
+        "- 软文风险：未见明显风险\n\n"
+        "## 数据截止与发布校验\n\n"
+        "- 本文是 2026-09-03 的测试快照。\n"
     )
 
 
@@ -100,3 +106,18 @@ def test_publish_rejects_raw_changelog_dump() -> None:
     )
     with pytest.raises(PublishValidationError, match="原始网页或 changelog"):
         validate_processed_morning_brief(_valid_report(deep_body=body))
+
+
+def test_publish_rejects_missing_data_cutoff_section() -> None:
+    markdown = _valid_report().replace("\n## 数据截止与发布校验\n\n- 本文是 2026-09-03 的测试快照。\n", "")
+    with pytest.raises(PublishValidationError, match="数据截止与发布校验"):
+        validate_processed_morning_brief(markdown)
+
+
+def test_publish_rejects_unregistered_direction_label() -> None:
+    markdown = _valid_report().replace(
+        "最佳使用 AI agent 的 GitHub 库、方法论、认知、讨论、重要观点",
+        "AI Agent 方法、工具与工程实践",
+    )
+    with pytest.raises(PublishValidationError, match="未注册方向"):
+        validate_processed_morning_brief(markdown)

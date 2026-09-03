@@ -2,8 +2,20 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from info_radar.directions import DIRECTIONS
+
 
 REQUIRED_SECTIONS = ("## 核心阅读区", "## 深度阅读区", "## 证据区")
+REQUIRED_DATA_SECTION = "## 数据截止与发布校验"
+REQUIRED_EVIDENCE_FIELDS = (
+    "- 原文标题：",
+    "- 原文：",
+    "- 来源分类：",
+    "- 来源类型：",
+    "- 发布时间：",
+    "- 方向：",
+    "- 软文风险：",
+)
 MAX_CORE_DEEP_LINKS = 3
 FORBIDDEN_CORE_MARKERS = (
     "初步核心论述",
@@ -66,7 +78,7 @@ def validate_processed_morning_brief(markdown: str) -> None:
 
     core = _section(markdown, "## 核心阅读区", "## 深度阅读区")
     deep = _section(markdown, "## 深度阅读区", "## 证据区")
-    evidence = _section(markdown, "## 证据区", "")
+    evidence = _section(markdown, "## 证据区", REQUIRED_DATA_SECTION)
     if not core.strip():
         raise PublishValidationError("核心阅读区为空")
     if not deep.strip():
@@ -108,8 +120,10 @@ def validate_processed_morning_brief(markdown: str) -> None:
     _validate_localized_headings(core, deep, evidence)
     _validate_core_blocks(core)
     _validate_deep_blocks(deep)
+    _validate_evidence_blocks(evidence)
     _validate_no_raw_source_dump(core, deep)
     _validate_no_repeated_boilerplate(core, deep)
+    _validate_data_section(markdown)
 
 
 def _validate_localized_headings(core: str, deep: str, evidence: str) -> None:
@@ -152,6 +166,24 @@ def _validate_deep_blocks(deep: str) -> None:
             raise PublishValidationError(f"深度阅读区 {deep_id} 中文提炼不足")
 
 
+def _validate_evidence_blocks(evidence: str) -> None:
+    matches = list(EVIDENCE_ENTRY_HEADING_RE.finditer(evidence))
+    if not matches:
+        raise PublishValidationError("证据区缺少 E 编号条目")
+    allowed_directions = set(DIRECTIONS.values())
+    for index, match in enumerate(matches):
+        evidence_id = re.search(r"E\d+", match.group(0)).group(0)
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(evidence)
+        body = evidence[match.end() : end]
+        missing = [field for field in REQUIRED_EVIDENCE_FIELDS if field not in body]
+        if missing:
+            raise PublishValidationError(f"证据区 {evidence_id} 缺少字段：{', '.join(missing)}")
+        direction_match = re.search(r"^- 方向：\s*(.+?)\s*$", body, re.MULTILINE)
+        direction = direction_match.group(1).strip() if direction_match else ""
+        if direction not in allowed_directions:
+            raise PublishValidationError(f"证据区 {evidence_id} 使用了未注册方向：{direction}")
+
+
 def _validate_no_raw_source_dump(core: str, deep: str) -> None:
     leaked = [marker for marker in RAW_SOURCE_MARKERS if marker in core or marker in deep]
     if leaked:
@@ -176,6 +208,14 @@ def _validate_section_order(markdown: str) -> None:
     positions = [markdown.find(section) for section in REQUIRED_SECTIONS]
     if positions != sorted(positions):
         raise PublishValidationError("晨报章节顺序必须是：核心阅读区、深度阅读区、证据区")
+
+
+def _validate_data_section(markdown: str) -> None:
+    position = markdown.find(REQUIRED_DATA_SECTION)
+    if position == -1:
+        raise PublishValidationError(f"缺少必需章节：{REQUIRED_DATA_SECTION}")
+    if position < markdown.find("## 证据区"):
+        raise PublishValidationError("数据截止与发布校验必须位于证据区之后")
 
 
 def _section(markdown: str, start_marker: str, end_marker: str) -> str:

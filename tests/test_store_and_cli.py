@@ -268,11 +268,17 @@ def test_cli_publish_writes_processed_markdown_to_obsidian(tmp_path: Path) -> No
         "- 推荐理由：它把“agent 能力”落到了可验证工程接口上，可直接影响库选型和系统边界设计。\n"
         "- 证据强度：medium，来源是项目材料，需要后续用 issue、release 和真实任务验证。\n"
         "- 风险提示：未见明显风险。\n\n"
-        "## 证据区\n\n"
-        "### E1. Agent 工作流证据\n"
-        "- 来源：https://github.com/example/agent-workflow\n"
-        "- 来源类型：GitHub / 论文 / issue 聚合\n"
-        "- 软文风险：未见明显推广\n",
+            "## 证据区\n\n"
+            "### E1. Agent 工作流证据\n"
+            "- 原文标题：Agent workflow evidence\n"
+            "- 原文：[source](https://github.com/example/agent-workflow)\n"
+            "- 来源分类：开源项目\n"
+            "- 来源类型：GitHub / 论文 / issue 聚合\n"
+            "- 发布时间：2026-07-01\n"
+            "- 方向：最佳使用 AI agent 的 GitHub 库、方法论、认知、讨论、重要观点\n"
+            "- 软文风险：未见明显推广\n\n"
+            "## 数据截止与发布校验\n\n"
+            "- 本文是 2026-07-01 的测试快照。\n",
         encoding="utf-8",
     )
 
