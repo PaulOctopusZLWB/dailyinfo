@@ -118,6 +118,7 @@ def validate_processed_morning_brief(markdown: str) -> None:
         raise PublishValidationError("深度阅读区条目缺少可点击「证据」链接")
 
     _validate_localized_headings(core, deep, evidence)
+    _validate_no_direction_headers(markdown)
     _validate_core_blocks(core)
     _validate_deep_blocks(deep)
     _validate_evidence_blocks(evidence)
@@ -139,6 +140,16 @@ def _validate_localized_headings(core: str, deep: str, evidence: str) -> None:
         latin = len(re.findall(r"[A-Za-z]", visible))
         if chinese < 4 or (latin and chinese / (chinese + latin) < 0.25):
             raise PublishValidationError(f"{section}标题必须中文化并写成判断：{visible}")
+
+
+def _validate_no_direction_headers(markdown: str) -> None:
+    direction_names = "|".join(re.escape(value) for value in DIRECTIONS.values())
+    patterns = (
+        r"^\*\*方向：[^\n]+\*\*\s*$",
+        rf"^###\s+(?:{direction_names})\s*$",
+    )
+    if any(re.search(pattern, markdown, re.MULTILINE) for pattern in patterns):
+        raise PublishValidationError("不要插入自由方向分组标题；Web 会按证据方向自动分组")
 
 
 def _validate_core_blocks(core: str) -> None:

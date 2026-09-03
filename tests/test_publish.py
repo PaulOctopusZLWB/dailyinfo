@@ -121,3 +121,16 @@ def test_publish_rejects_unregistered_direction_label() -> None:
     )
     with pytest.raises(PublishValidationError, match="未注册方向"):
         validate_processed_morning_brief(markdown)
+
+
+@pytest.mark.parametrize(
+    "direction_header",
+    (
+        "**方向：宏观 AI 前沿论点**\n\n",
+        "### 宏观 AI 前沿论点\n\n",
+    ),
+)
+def test_publish_rejects_free_direction_headers(direction_header: str) -> None:
+    markdown = _valid_report().replace("## 核心阅读区\n\n", f"## 核心阅读区\n\n{direction_header}")
+    with pytest.raises(PublishValidationError, match="自由方向分组标题"):
+        validate_processed_morning_brief(markdown)
