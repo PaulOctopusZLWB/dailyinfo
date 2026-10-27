@@ -9,7 +9,7 @@
     <script src="/assets/appearance.js?v=20261027-visual-4"></script>
     <link rel="stylesheet" href="/assets/design-tokens.css?v=20261027-visual-4" />
     <link rel="stylesheet" href="/assets/blackhole.css?v=20261027-visual-5" />
-    <link rel="stylesheet" href="/assets/styles.css?v=20261027-visual-5" />
+    <link rel="stylesheet" href="/assets/styles.css?v=20261027-calendar-1" />
   </head>
   <body>
     <div id="blackholeBackground" class="blackholeBackground" aria-hidden="true"><canvas id="ambientCanvas"></canvas></div>
@@ -48,10 +48,21 @@
             <button id="prevDate" class="pageTurn" type="button" aria-label="上一期">‹</button>
             <div class="datePage">
               <span class="dateKicker">DAILY</span>
-              <select id="dateSelect" aria-label="选择日报日期"></select>
+              <button id="dateSelect" class="dateTrigger" type="button" aria-label="选择日报日期" aria-haspopup="dialog" aria-expanded="false" aria-controls="datePicker" disabled>选择日期 <span aria-hidden="true">⌄</span></button>
               <div id="morningTitle" class="morningTitle">晨报</div>
             </div>
             <button id="nextDate" class="pageTurn" type="button" aria-label="下一期">›</button>
+            <div id="datePicker" class="datePicker" role="dialog" aria-label="选择日报日期" hidden>
+              <div class="datePickerHead">
+                <button id="prevMonth" class="calendarArrow" type="button" aria-label="上个月">‹</button>
+                <select id="monthSelect" aria-label="选择月份"></select>
+                <button id="nextMonth" class="calendarArrow" type="button" aria-label="下个月">›</button>
+              </div>
+              <div id="dateCalendar" class="dateCalendar"></div>
+              <div class="recentDateHead">最近发布</div>
+              <div id="recentDates" class="recentDates"></div>
+              <div class="datePickerFoot"><button id="latestDate" class="dateLatest" type="button">最新一期 →</button><button id="closeDatePicker" class="dateClose" type="button">关闭</button></div>
+            </div>
           </div>
           <a class="lineButton settingsLink" href="/settings" aria-label="打开 API 配置">配置</a>
           <div class="appearanceControls">
@@ -141,6 +152,7 @@
 
     <noscript><p class="errorState">请启用 JavaScript 以读取晨报和证据。</p></noscript>
     <script src="/assets/blackhole.js?v=20261027-visual-4"></script>
-    <script src="/assets/app.js?v=20261027-visual-5"></script>
+    <script src="/assets/report-calendar.js?v=20261027-calendar-1"></script>
+    <script src="/assets/app.js?v=20261027-calendar-1"></script>
   </body>
 </html>

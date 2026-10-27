@@ -14,11 +14,34 @@ html { scroll-padding-top: calc(var(--reader-header-height) + 24px); }
 .topbarSpacer { flex: 1; }
 .reportControls, .appearanceControls { display: flex; align-items: center; gap: var(--space-2); }
 .reportControls { gap: var(--space-4); }
-.dateDeck { display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-4); }
+.dateDeck { position: relative; display: flex; align-items: center; gap: var(--space-2); margin-right: var(--space-4); }
 .datePage { display: grid; grid-template-columns: auto auto; column-gap: var(--space-3); align-items: center; }
 .dateKicker { font: 10px var(--font-mono); color: var(--gold); letter-spacing: .12em; grid-row: 1 / 3; padding-right: var(--space-3); border-right: 1px solid var(--line); }
-.datePage select { max-width: 152px; padding: 2px 18px 2px 0; border: 0; color: var(--ink); background: transparent; font: 13px var(--font-mono); cursor: pointer; }
-.datePage select option { color: var(--ink); background: var(--card); }
+.dateTrigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 116px; min-height: 32px; padding: 2px 4px; border: 0; border-radius: var(--radius-small); color: var(--ink); background: transparent; font: 13px var(--font-mono); }
+.dateTrigger:hover, .dateTrigger[aria-expanded="true"] { background: var(--goldDim); color: var(--gold); }
+.dateTrigger > span { color: var(--ink3); font-size: 15px; }
+.datePicker { position: absolute; z-index: 25; top: calc(100% + 10px); right: 0; width: 316px; max-width: calc(100vw - 40px); max-height: calc(100svh - var(--reader-header-height) - 22px); overflow-y: auto; overscroll-behavior: contain; padding: 16px; border: 1px solid var(--lineBright); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
+.datePickerHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.calendarArrow { width: 34px; min-height: 34px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--bg2); color: var(--ink2); font-size: 20px; }
+.calendarArrow:not(:disabled):hover { color: var(--gold); border-color: var(--gold); }
+.datePickerHead select { max-width: 170px; min-height: 34px; border: 0; border-radius: var(--radius-small); background: var(--card); color: var(--ink); font-size: 13px; cursor: pointer; }
+.dateCalendar table { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; }
+.dateCalendar th { padding: 4px 0 8px; color: var(--ink3); font-size: 10px; font-weight: 400; }
+.dateCalendar td { padding: 0; }
+.calendarDay { position: relative; width: 100%; min-height: 34px; padding: 5px 0; border: 1px solid transparent; border-radius: var(--radius-small); background: transparent; color: var(--ink); font: 11px var(--font-mono); }
+.calendarDay:disabled { opacity: .3; }
+.calendarDay:not(:disabled):hover { background: var(--goldDim); border-color: var(--lineBright); }
+.calendarDay.is-selected { background: var(--gold); color: var(--button-ink); font-weight: 700; }
+.calendarDay[data-latest="true"]::after { content: ""; position: absolute; bottom: 3px; left: calc(50% - 1.5px); width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.recentDateHead { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); color: var(--ink3); font-size: 10px; }
+.recentDates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 9px; }
+.recentDate { min-height: 43px; padding: 5px 4px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--bg2); color: var(--ink2); }
+.recentDate span, .recentDate small { display: block; }
+.recentDate span { font: 10px var(--font-mono); }.recentDate small { margin-top: 3px; font-size: 9px; color: var(--ink3); }
+.recentDate:hover, .recentDate.is-selected { border-color: var(--gold); color: var(--gold); background: var(--goldDim); }
+.datePickerFoot { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dateLatest, .dateClose { min-height: 34px; padding: 6px 4px; border: 0; border-radius: var(--radius-small); color: var(--gold); background: transparent; font-size: 11px; }
+.dateClose { color: var(--ink2); }.dateLatest:hover, .dateClose:hover { background: var(--goldDim); }
 .morningTitle { color: var(--ink3); font-size: 10px; letter-spacing: .08em; }
 .pageTurn, .lineButton, .iconButton { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--bg); color: var(--ink2); transition: border-color var(--duration), background var(--duration), color var(--duration); }
 .pageTurn { width: 32px; font-size: 22px; border-color: transparent; }
@@ -181,6 +204,7 @@ body[data-stage="entry"], body[data-focus="true"] { overflow: hidden; }
   :root { --reader-header-height: 156px; }
   .topbar { flex-wrap: wrap; padding: 23px 0; gap: 20px; }.topbarSpacer { display: none; }
   .reportControls { width: 100%; }.dateDeck { margin-right: auto; }.dateKicker { display: block; }
+  .datePicker { left: 0; right: auto; }
   .readerIntro { min-height: 155px; }.readingGuide { font-size: 11px; }
   .viewTabs { gap: 26px; }.viewTabs button { font-size: 14px; }
   .directionGroup { grid-template-columns: 1fr; gap: 12px; }.groupHead { padding-top: 0; gap: 9px; }.groupHead .code { width: auto; font-size: 15px; }
@@ -191,7 +215,7 @@ body[data-stage="entry"], body[data-focus="true"] { overflow: hidden; }
 @media (max-width: 640px) {
   :root { --reader-header-height: 150px; }
   .topbar { min-height: 0; padding-top: 20px; gap: 18px; }.brand { font-size: 19px; }.brandMark { width: 31px; height: 31px; }
-  .reportControls { flex-wrap: wrap; gap: 8px; }.dateDeck { gap: 0; }.dateKicker { display: none; }.datePage select { font-size: 11px; max-width: 116px; }.pageTurn { width: 25px; min-height: 40px; }
+  .reportControls { flex-wrap: wrap; gap: 8px; }.dateDeck { gap: 0; }.dateKicker { display: none; }.dateTrigger { font-size: 11px; min-width: 104px; min-height: 40px; }.pageTurn { width: 25px; min-height: 40px; }
   .datePage { grid-template-columns: 1fr; }.morningTitle { display: none; }
   .reportControls .lineButton { font-size: 11px; padding: 8px; }.reportControls .appearanceControls { gap: 6px; }.settingsLink { margin-left: auto; }
   .reportControls .motionToggle { font-size: 0; width: 54px; gap: 5px; }.reportControls .motionToggle::before { margin: 0; width: 5px; height: 5px; }.reportControls .motionToggle::after { content: "静态"; font-size: 10px; }.reportControls .motionToggle[aria-pressed="true"]::after { content: "动态"; }

@@ -350,7 +350,7 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     assert 'aria-modal="true"' in response.text
     assert "fonts.googleapis.com" not in response.text
     assert "<iframe" not in response.text
-    for asset in ("design-tokens.css", "appearance.js", "blackhole.js", "blackhole.frag",
+    for asset in ("design-tokens.css", "appearance.js", "blackhole.js", "blackhole.frag", "report-calendar.js",
                   "blackhole.css", "blackhole-dark.webp", "blackhole-light.webp"):
         asset_response = client.get(f"/assets/{asset}")
         assert asset_response.status_code == 200

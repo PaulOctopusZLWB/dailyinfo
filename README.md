@@ -110,6 +110,8 @@ CLI 会自动读取当前目录 `.env`，但不会覆盖已经在 shell 中 expo
 
 读者页页头吸顶，日期、配置、主题与背景开关在下拉时仍可操作；导航与筛选随正文滚动。页头使用实底，并为内容定位保留滚动间距。
 
+日期入口使用按月日历，只允许选择已发布日报；月份选择、最近 7 期与最新一期快捷入口替代完整日期长列表。日历支持方向键移动、Enter 选择与 Escape 关闭，左右日报翻页保持原行为。
+
     /?date=2026-10-27&view=core
     /?date=2026-10-27&view=deep#D1
     /?date=2026-10-27&view=evidence#E1
@@ -133,7 +135,7 @@ CLI 会自动读取当前目录 `.env`，但不会覆盖已经在 shell 中 expo
 未传入的参数跟随模式默认值；更新为 undefined 可恢复默认值。阅读模式最多 18 帧/秒，低功耗设备最多 15 帧/秒；帧缓冲上限分别为 72 万与 30 万像素。隐藏页面、滚动离开页头或集中阅读时取消渲染调度。主题与背景偏好仅保存在本浏览器。
 
     PYTHONPATH=src .venv/bin/python -m pytest -q
-    node --test tests/test_blackhole.mjs
+    node --test tests/*.mjs
 
 参考与使用范围见 web/THIRD_PARTY_NOTICES.md。本地预览不运行 ops/bin/update-hosted.sh 或安装常驻服务。生产更新按既有托管门执行，另行部署。
 

@@ -30,10 +30,19 @@ const state = {
   returnFocus: null,
   entryReturnFocus: null,
   lastBackgroundView: "core",
+  calendarMonth: "",
+  calendarFocusDate: "",
 };
 
 const nodes = {
   dateSelect: document.querySelector("#dateSelect"),
+  dateDeck: document.querySelector(".dateDeck"),
+  datePicker: document.querySelector("#datePicker"),
+  monthSelect: document.querySelector("#monthSelect"),
+  dateCalendar: document.querySelector("#dateCalendar"),
+  recentDates: document.querySelector("#recentDates"),
+  prevMonth: document.querySelector("#prevMonth"),
+  nextMonth: document.querySelector("#nextMonth"),
   prevDate: document.querySelector("#prevDate"),
   nextDate: document.querySelector("#nextDate"),
   morningTitle: document.querySelector("#morningTitle"),
@@ -146,8 +155,25 @@ function bindEvents() {
   });
   window.addEventListener("popstate", () => restoreLocation().catch(renderLoadError));
   window.addEventListener("hashchange", () => applyAnchor());
-  nodes.dateSelect.addEventListener("change", () => {
-    loadReportByDate(nodes.dateSelect.value).catch((error) => renderLoadError(error));
+  nodes.dateSelect.addEventListener("click", toggleDatePicker);
+  nodes.monthSelect.addEventListener("change", () => {
+    state.calendarMonth = nodes.monthSelect.value;
+    state.calendarFocusDate = ""; renderCalendar();
+  });
+  nodes.prevMonth.addEventListener("click", () => shiftCalendarMonth(1));
+  nodes.nextMonth.addEventListener("click", () => shiftCalendarMonth(-1));
+  document.querySelector("#closeDatePicker").addEventListener("click", () => closeDatePicker(true));
+  document.querySelector("#latestDate").addEventListener("click", () => selectCalendarDate(state.reports[0]?.date));
+  nodes.datePicker.addEventListener("click", event => {
+    const button = event.target.closest("button[data-calendar-date]");
+    if (button) selectCalendarDate(button.dataset.calendarDate);
+  });
+  nodes.dateCalendar.addEventListener("keydown", handleCalendarKey);
+  document.addEventListener("pointerdown", event => {
+    if (!nodes.dateDeck.contains(event.target)) closeDatePicker();
+  });
+  nodes.dateDeck.addEventListener("focusout", event => {
+    if (event.relatedTarget && !nodes.dateDeck.contains(event.relatedTarget)) closeDatePicker();
   });
 
   nodes.prevDate.addEventListener("click", () => shiftReportDate(1));
@@ -236,6 +262,9 @@ function bindEvents() {
   });
   nodes.closeDrawer.addEventListener("click", closeDrawer);
   window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !nodes.datePicker.hidden) {
+      event.preventDefault(); closeDatePicker(true); return;
+    }
     if (event.key === "Escape") {
       if (state.entryOpen) enterReader(); else closeDrawer();
     }
@@ -293,6 +322,7 @@ async function loadInitialReport() {
 
 async function loadReportByDate(date, route = null) {
   const sequence = ++state.loadSequence;
+  closeDatePicker();
   closeDrawer(false); setLoading(true);
   let report;
   try { report = await fetchJson(`/api/reports/${encodeURIComponent(date)}`); }
@@ -320,16 +350,83 @@ async function fetchJson(url) {
 }
 
 function renderDateSelect() {
-  nodes.dateSelect.innerHTML = state.reports
-    .map((report) => `<option value="${escapeHtml(report.date)}">${escapeHtml(report.date)}</option>`)
-    .join("");
   if (state.report) {
     nodes.dateSelect.disabled = false;
     nodes.dateSelect.value = state.report.date;
+    nodes.dateSelect.innerHTML = `${escapeHtml(state.report.date)} <span aria-hidden="true">⌄</span>`;
+    nodes.dateSelect.setAttribute("aria-label", `选择日报日期，当前 ${state.report.date}`);
     const index = currentReportIndex();
     nodes.prevDate.disabled = index < 0 || index >= state.reports.length - 1;
     nodes.nextDate.disabled = index <= 0;
   }
+}
+
+function toggleDatePicker() {
+  if (!nodes.datePicker.hidden) { closeDatePicker(true); return; }
+  if (!state.reports.length) return;
+  state.calendarMonth = state.report.date.slice(0, 7);
+  state.calendarFocusDate = state.report.date;
+  renderCalendar();
+  nodes.datePicker.hidden = false;
+  nodes.dateSelect.setAttribute("aria-expanded", "true");
+  nodes.dateCalendar.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+}
+
+function closeDatePicker(restoreFocus = false) {
+  if (nodes.datePicker.hidden) return;
+  nodes.datePicker.hidden = true;
+  nodes.dateSelect.setAttribute("aria-expanded", "false");
+  if (restoreFocus) nodes.dateSelect.focus({ preventScroll: true });
+}
+
+function renderCalendar() {
+  const months = window.RadarCalendar.months(state.reports);
+  if (!months.includes(state.calendarMonth)) state.calendarMonth = months[0];
+  const availableDates = state.reports.map(report => report.date);
+  const monthDates = availableDates.filter(date => date.startsWith(state.calendarMonth));
+  if (!monthDates.includes(state.calendarFocusDate)) state.calendarFocusDate = monthDates[0];
+  nodes.monthSelect.innerHTML = months.map(month => `<option value="${month}">${month.slice(0, 4)}年${Number(month.slice(5))}月</option>`).join("");
+  nodes.monthSelect.value = state.calendarMonth;
+  const index = months.indexOf(state.calendarMonth);
+  nodes.prevMonth.disabled = index === months.length - 1;
+  nodes.nextMonth.disabled = index === 0;
+  const cells = window.RadarCalendar.monthCells(state.calendarMonth, availableDates);
+  const weeks = [];
+  for (let offset = 0; offset < cells.length; offset += 7) {
+    weeks.push(`<tr>${cells.slice(offset, offset + 7).map(cell => {
+      if (!cell) return '<td aria-hidden="true"></td>';
+      const selected = cell.date === state.report.date;
+      return `<td><button class="calendarDay${selected ? " is-selected" : ""}" type="button" data-calendar-date="${cell.date}" data-latest="${cell.date === state.reports[0].date}" aria-label="${cell.date}${selected ? "，当前日报" : ""}${cell.available ? "" : "，未发布"}" aria-pressed="${selected}" tabindex="${cell.date === state.calendarFocusDate ? "0" : "-1"}" ${cell.available ? "" : "disabled"}>${cell.day}</button></td>`;
+    }).join("")}</tr>`);
+  }
+  nodes.dateCalendar.innerHTML = `<table aria-label="${state.calendarMonth} 日报日历"><thead><tr>${["一", "二", "三", "四", "五", "六", "日"].map(day => `<th scope="col">${day}</th>`).join("")}</tr></thead><tbody>${weeks.join("")}</tbody></table>`;
+  nodes.recentDates.innerHTML = state.reports.slice(0, 7).map(report => `<button class="recentDate${report.date === state.report.date ? " is-selected" : ""}" type="button" data-calendar-date="${report.date}" aria-label="选择 ${report.date} 日报"><span>${report.date.slice(5).replace("-", ".")}</span><small>${formatWeekday(report.date)}</small></button>`).join("");
+}
+
+function shiftCalendarMonth(offset) {
+  const months = window.RadarCalendar.months(state.reports);
+  const month = months[months.indexOf(state.calendarMonth) + offset];
+  if (!month) return;
+  state.calendarMonth = month; state.calendarFocusDate = ""; renderCalendar();
+}
+
+function handleCalendarKey(event) {
+  const button = event.target.closest("button[data-calendar-date]");
+  const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+  if (!button || delta === undefined) return;
+  event.preventDefault();
+  const date = window.RadarCalendar.shiftDate(button.dataset.calendarDate, delta, state.reports.map(report => report.date));
+  if (!date) return;
+  state.calendarMonth = date.slice(0, 7); state.calendarFocusDate = date;
+  renderCalendar();
+  nodes.dateCalendar.querySelector('[data-calendar-date="' + date + '"]')?.focus({ preventScroll: true });
+}
+
+function selectCalendarDate(date) {
+  if (!date) return;
+  closeDatePicker();
+  if (date === state.report?.date) { nodes.dateSelect.focus({ preventScroll: true }); return; }
+  loadReportByDate(date).then(() => nodes.dateSelect.focus({ preventScroll: true })).catch(renderLoadError);
 }
 
 function renderReport() {
