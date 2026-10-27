@@ -1,6 +1,9 @@
 const VISIT_TIMEOUT_MS = 30 * 60 * 1000;
 const USER_IDLE_TIMEOUT_MS = 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;
+const returningReader = (() => {
+  try { return !!localStorage.getItem("info_radar_session_id"); } catch { return false; }
+})();
 const initialVisit = getOrCreateVisit();
 
 const state = {
@@ -22,6 +25,11 @@ const state = {
   selectionTimer: 0,
   currentDeepContext: null,
   fx: null,
+  entryOpen: false,
+  loadSequence: 0,
+  returnFocus: null,
+  entryReturnFocus: null,
+  lastBackgroundView: "core",
 };
 
 const nodes = {
@@ -55,8 +63,12 @@ const nodes = {
   closeDrawer: document.querySelector("#closeDrawer"),
   entrance: document.querySelector("#entrance"),
   ambientCanvas: document.querySelector("#ambientCanvas"),
-  cursorDot: document.querySelector("#cursorDot"),
-  cursorRing: document.querySelector("#cursorRing"),
+  shell: document.querySelector(".appShell"),
+  readerMain: document.querySelector("#readerMain"),
+  loadStatus: document.querySelector("#loadStatus"),
+  loadError: document.querySelector("#loadError"),
+  loadErrorText: document.querySelector("#loadErrorText"),
+  resultStatus: document.querySelector("#resultStatus"),
 };
 
 const DIRECTIONS = [
@@ -120,6 +132,20 @@ function init() {
 }
 
 function bindEvents() {
+  document.querySelector("#enterReader").addEventListener("click", enterReader);
+  document.querySelector("#showEntrance").addEventListener("click", showEntrance);
+  document.querySelector("#retryReport").addEventListener("click", () => loadInitialReport().catch(renderLoadError));
+  document.querySelector("#latestReport").addEventListener("click", () => {
+    history.replaceState({}, "", "/");
+    loadInitialReport().catch(renderLoadError);
+  });
+  nodes.readerMain.addEventListener("click", event => {
+    if (!event.target.closest("[data-reset-filters]")) return;
+    state.activeQuery = ""; state.activeDirection = "all"; state.activeStrength = "all";
+    nodes.searchInput.value = ""; renderReport(); syncUrl(); nodes.searchInput.focus();
+  });
+  window.addEventListener("popstate", () => restoreLocation().catch(renderLoadError));
+  window.addEventListener("hashchange", () => applyAnchor());
   nodes.dateSelect.addEventListener("change", () => {
     loadReportByDate(nodes.dateSelect.value).catch((error) => renderLoadError(error));
   });
@@ -127,11 +153,10 @@ function bindEvents() {
   nodes.prevDate.addEventListener("click", () => shiftReportDate(1));
   nodes.nextDate.addEventListener("click", () => shiftReportDate(-1));
 
-  nodes.themeToggle.addEventListener("click", toggleTheme);
-
   nodes.searchInput.addEventListener("input", (event) => {
     state.activeQuery = event.target.value;
     renderReport();
+    syncUrl();
     window.clearTimeout(state.searchTimer);
     state.searchTimer = window.setTimeout(() => {
       if (state.activeQuery.trim()) {
@@ -148,6 +173,7 @@ function bindEvents() {
       state.activeStrength = "all";
     }
     renderReport();
+    syncUrl(true);
     trackEvent("filter", { filter_type: "view", filter_value: state.activeView });
   });
 
@@ -156,6 +182,7 @@ function bindEvents() {
     if (!button) return;
     state.activeDirection = button.dataset.directionId;
     renderReport();
+    syncUrl();
     trackEvent("filter", { filter_type: "direction", filter_value: state.activeDirection });
   });
 
@@ -164,6 +191,7 @@ function bindEvents() {
     if (!button) return;
     state.activeStrength = button.dataset.strengthId;
     renderReport();
+    syncUrl();
     trackEvent("filter", { filter_type: "strength", filter_value: state.activeStrength });
   });
 
@@ -173,8 +201,8 @@ function bindEvents() {
   });
 
   nodes.deepList.addEventListener("click", (event) => {
-    const card = event.target.closest("[data-deep-id]");
-    if (card) openDeep(card.dataset.deepId);
+    const button = event.target.closest("button[data-deep-id]");
+    if (button) openDeep(button.dataset.deepId);
   });
 
   nodes.evidenceList.addEventListener("click", (event) => {
@@ -184,6 +212,14 @@ function bindEvents() {
   });
 
   nodes.drawerBody.addEventListener("click", (event) => {
+    const evidenceButton = event.target.closest("button[data-show-evidence]");
+    if (evidenceButton) {
+      const evidenceId = evidenceButton.dataset.showEvidence;
+      closeDrawer(false); state.activeView = "evidence";
+      state.activeDirection = "all"; state.activeQuery = ""; state.activeStrength = "all";
+      nodes.searchInput.value = "";
+      renderReport(); syncUrl(true, evidenceId); applyAnchor(); return;
+    }
     const link = event.target.closest("a[data-evidence-id]");
     if (!link) return;
     trackSourceOpen(link);
@@ -200,7 +236,18 @@ function bindEvents() {
   });
   nodes.closeDrawer.addEventListener("click", closeDrawer);
   window.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeDrawer();
+    if (event.key === "Escape") {
+      if (state.entryOpen) enterReader(); else closeDrawer();
+    }
+    const dialog = state.entryOpen ? nodes.entrance : !nodes.drawerBackdrop.hidden ? nodes.deepDrawer : null;
+    if (!dialog || event.key !== "Tab") return;
+    const focusable = [...dialog.querySelectorAll('button:not([disabled]), a[href], input, select, [tabindex="0"]')].filter(node => !node.hidden && node.getClientRects().length);
+    const first = focusable[0]; const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault(); last?.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      event.preventDefault(); first?.focus();
+    }
   });
 
   document.addEventListener("selectionchange", () => {
@@ -232,31 +279,42 @@ function bindEvents() {
 }
 
 async function loadInitialReport() {
-  const [reports, latest] = await Promise.all([fetchJson("/api/reports"), fetchJson("/api/reports/latest")]);
-  state.reports = reports;
-  state.report = latest;
-  renderDateSelect();
-  renderReport();
-  trackEvent("page_view", { report_date: latest.date });
+  const sequence = ++state.loadSequence;
+  const route = readRoute();
+  setLoading(true);
+  try {
+    const [reports, report] = await Promise.all([fetchJson("/api/reports"), fetchJson(route.date ? `/api/reports/${encodeURIComponent(route.date)}` : "/api/reports/latest")]);
+    if (sequence !== state.loadSequence) return;
+    state.reports = reports; state.report = report;
+    applyRoute(route); setLoading(false); renderDateSelect(); renderReport(); applyAnchor();
+    trackEvent("page_view", { report_date: report.date });
+  } catch (error) { error.requestSequence = sequence; throw error; }
 }
 
-async function loadReportByDate(date) {
-  const report = await fetchJson(`/api/reports/${encodeURIComponent(date)}`);
+async function loadReportByDate(date, route = null) {
+  const sequence = ++state.loadSequence;
+  closeDrawer(false); setLoading(true);
+  let report;
+  try { report = await fetchJson(`/api/reports/${encodeURIComponent(date)}`); }
+  catch (error) { error.requestSequence = sequence; throw error; }
+  if (sequence !== state.loadSequence) return;
   state.report = report;
   state.activeView = "core";
   state.activeDirection = "all";
   state.activeStrength = "all";
   state.activeQuery = "";
   nodes.searchInput.value = "";
-  renderDateSelect();
-  renderReport();
+  if (route) applyRoute(route);
+  setLoading(false); renderDateSelect(); renderReport();
+  if (!route) syncUrl(true);
+  applyAnchor();
   trackEvent("page_view", { report_date: report.date });
 }
 
 async function fetchJson(url) {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Request failed: ${url}`);
+    throw new Error(response.status === 404 ? "该日期还没有已发布晨报。请查看最新一期或重新选择日期。" : `暂时无法读取晨报（${response.status}），请重试。`);
   }
   return response.json();
 }
@@ -266,6 +324,7 @@ function renderDateSelect() {
     .map((report) => `<option value="${escapeHtml(report.date)}">${escapeHtml(report.date)}</option>`)
     .join("");
   if (state.report) {
+    nodes.dateSelect.disabled = false;
     nodes.dateSelect.value = state.report.date;
     const index = currentReportIndex();
     nodes.prevDate.disabled = index < 0 || index >= state.reports.length - 1;
@@ -278,6 +337,9 @@ function renderReport() {
   const report = state.report;
   const counts = getVisibleCounts(report);
   const layerCounts = getLayerCounts(report);
+  const focused = document.activeElement;
+  const focusKey = ["viewId", "directionId", "strengthId"].find(key => focused?.dataset?.[key]);
+  const focusValue = focusKey ? focused.dataset[focusKey] : "";
 
   document.title = `${report.date} 信息雷达`;
   nodes.morningTitle.textContent = `${formatWeekday(report.date)} · 晨报`;
@@ -295,6 +357,15 @@ function renderReport() {
   renderEvidenceList(report);
   renderArchiveList();
   setupItemTracking();
+  if (focusKey && !focused.isConnected) {
+    const selector = {viewId: "view-id", directionId: "direction-id", strengthId: "strength-id"}[focusKey];
+    document.querySelector(`button[data-${selector}="${CSS.escape(focusValue)}"]`)?.focus({ preventScroll: true });
+  }
+  nodes.resultStatus.textContent = `显示 ${formatNumber(state.activeView === "archive" ? filteredArchives().length : counts[state.activeView])} ${state.activeView === "deep" ? "张" : "条"}`;
+  if (state.lastBackgroundView !== state.activeView) {
+    state.lastBackgroundView = state.activeView;
+    state.fx?.update({ mode: state.entryOpen ? "entrance" : "reading", paused: !state.entryOpen && (!nodes.drawerBackdrop.hidden || state.activeView === "evidence"), intensity: state.entryOpen ? undefined : state.activeView === "core" ? .5 : .32 });
+  }
 }
 
 function renderTabs(layerCounts) {
@@ -308,7 +379,7 @@ function renderTabs(layerCounts) {
     const active = state.activeView === view.id;
     return `
       <button class="${active ? "is-active" : ""}" type="button" data-view-id="${escapeHtml(view.id)}" aria-pressed="${active ? "true" : "false"}">
-        ${escapeHtml(view.label)} ${formatNumber(counts[view.id] || 0)}
+        ${escapeHtml(view.label)} <span class="tabCount">${formatNumber(counts[view.id] || 0)}</span>
       </button>
     `;
   }).join("");
@@ -322,12 +393,15 @@ function renderFilters() {
     const label = direction.id === "all" ? `全部 ${formatNumber(count)}` : `${direction.code} ${direction.label} ${formatNumber(count)}`;
     return `
       <button class="${active ? "is-active" : ""}" type="button" data-direction-id="${escapeHtml(direction.id)}" aria-pressed="${active ? "true" : "false"}" title="${escapeHtml(label)}">
-        ${escapeHtml(label)}
+        ${direction.id === "all" ? "" : `<span class="directionCode">${direction.code}</span>`}${escapeHtml(direction.label)}<span class="filterCount">${formatNumber(count)}</span>
       </button>
     `;
   }).join("");
 
   nodes.strengthFilters.hidden = state.activeView !== "deep";
+  nodes.categoryTabs.hidden = state.activeView === "archive";
+  nodes.searchInput.placeholder = state.activeView === "archive" ? "搜索归档日期与标题…" : "搜索标题与论述…";
+  nodes.searchInput.setAttribute("aria-label", state.activeView === "archive" ? "搜索归档日期与标题" : "搜索标题与论述");
   nodes.strengthFilters.innerHTML = STRENGTHS.map((strength) => {
     const active = state.activeStrength === strength.id;
     return `
@@ -385,7 +459,7 @@ function renderViews() {
 function renderCoreGroups(report) {
   const items = filterItems(report.core_items || [], ["title", "abstract", "recommendation_reason"]);
   if (!items.length) {
-    nodes.coreList.innerHTML = `<div class="emptyState">当前筛选下无核心判断</div>`;
+    nodes.coreList.innerHTML = emptyState("当前筛选下无核心判断");
     return;
   }
 
@@ -420,8 +494,14 @@ function renderCoreCard(report, item, direction) {
     .slice(0, 3)
     .map((deepId) => {
       const deep = findDeep(report, deepId);
-      const title = deep ? deep.title : deepId;
-      return `<button class="deepLink" type="button" data-deep-id="${escapeHtml(deepId)}" title="${escapeHtml(title)}">${escapeHtml(deepId)}</button>`;
+      if (!deep) return `<div class="deepLinkUnavailable"><span class="deepLinkId">${escapeHtml(deepId)}</span><span>本期未找到关联深读</span></div>`;
+      return `
+        <button class="deepLink" type="button" data-deep-id="${escapeHtml(deepId)}" aria-label="打开深读 ${escapeHtml(deepId)}：${escapeHtml(deep.title)}" aria-haspopup="dialog" aria-controls="deepDrawer">
+          <span class="deepLinkId">${escapeHtml(deepId)}</span>
+          <span class="deepLinkTitle">${escapeHtml(deep.title)}</span>
+          <span class="deepLinkAction">展开深读 <span aria-hidden="true">→</span></span>
+        </button>
+      `;
     })
     .join("");
   return `
@@ -432,9 +512,9 @@ function renderCoreCard(report, item, direction) {
         <h3>${escapeHtml(item.title || "未命名判断")}</h3>
       </div>
       <p class="abstract">${escapeHtml(item.abstract || "")}</p>
-      <p class="reason"><span class="sectionLabel">行动</span>${escapeHtml(item.recommendation_reason || "")}</p>
+      ${item.recommendation_reason ? `<p class="reason"><span class="sectionLabel">行动</span>${escapeHtml(item.recommendation_reason)}</p>` : ""}
       <div class="deepLinks">
-        <span class="sectionLabel">深读</span>
+        <span class="sectionLabel">关联深读</span>
         ${links || `<span class="cardMeta">暂无关联深读</span>`}
       </div>
     </article>
@@ -452,7 +532,7 @@ function renderDeepList(report) {
     "source_category",
   ]);
   if (!items.length) {
-    nodes.deepList.innerHTML = `<div class="emptyState">当前筛选下无深读卡</div>`;
+    nodes.deepList.innerHTML = emptyState("当前筛选下无深读卡");
     return;
   }
   nodes.deepList.innerHTML = items.map((item) => renderDeepCard(report, item)).join("");
@@ -463,7 +543,7 @@ function renderDeepCard(report, item) {
   const sourceCategory = item.source_category || sourceCategoryForDeepItem(report, item);
   const strength = normalizeStrength(item.evidence_strength);
   return `
-    <article class="card deepCard" id="${escapeHtml(item.id || "")}" data-deep-id="${escapeHtml(item.id || "")}" data-cursor="1">
+    <article class="card deepCard" id="${escapeHtml(item.id || "")}">
       <span class="trackTarget" data-track-layer="deep" data-track-id="${escapeHtml(item.id || "")}" data-track-direction="${escapeHtml(direction.id)}" data-track-source-category="${escapeHtml(sourceCategory)}"></span>
       <div class="deepTop">
         <span class="deepId">${escapeHtml(item.id || "")}</span>
@@ -471,8 +551,9 @@ function renderDeepCard(report, item) {
         <span class="sourceCategory">${escapeHtml(sourceCategory)}</span>
         <span class="cardMeta">${escapeHtml(direction.code)}</span>
       </div>
-      <h3>${escapeHtml(item.title || "未命名深读卡")}</h3>
+      <h3><button class="deepOpen" type="button" data-deep-id="${escapeHtml(item.id || "")}" aria-haspopup="dialog" aria-controls="deepDrawer">${escapeHtml(item.title || "未命名深读卡")}</button></h3>
       <p>${escapeHtml(item.core_argument || item.body || "")}</p>
+      <div class="deepCardFoot"><span>关联 ${escapeHtml(item.evidence_id || "未标注证据")}</span><button class="deepCardAction" type="button" data-deep-id="${escapeHtml(item.id || "")}" aria-label="打开深读 ${escapeHtml(item.id || "")}" aria-haspopup="dialog" aria-controls="deepDrawer">展开深读 →</button></div>
     </article>
   `;
 }
@@ -480,7 +561,7 @@ function renderDeepCard(report, item) {
 function renderEvidenceList(report) {
   const items = visibleEvidenceItems(report);
   if (!items.length) {
-    nodes.evidenceList.innerHTML = `<div class="emptyState">当前筛选下无证据条目</div>`;
+    nodes.evidenceList.innerHTML = emptyState("当前筛选下无证据条目");
     return;
   }
   nodes.evidenceList.innerHTML = items
@@ -491,7 +572,7 @@ function renderEvidenceList(report) {
         .join(" / ");
       const risk = item.ad_risk ? ` · ${item.ad_risk}` : "";
       return `
-        <a class="evidenceRow" href="${escapeAttribute(item.url || "#")}" target="_blank" rel="noopener" data-evidence-id="${escapeHtml(item.id || "")}" data-source-category="${escapeHtml(item.source_category || "")}">
+        <a class="evidenceRow" id="${escapeHtml(item.id || "")}" href="${escapeAttribute(item.url || "#")}" target="_blank" rel="noopener" data-evidence-id="${escapeHtml(item.id || "")}" data-source-category="${escapeHtml(item.source_category || "")}">
           <span class="evId">${escapeHtml(item.id || "")}</span>
           <span>
             <span class="evTitle">${escapeHtml(item.title || item.url || "未命名来源")}</span>
@@ -504,12 +585,18 @@ function renderEvidenceList(report) {
     .join("");
 }
 
+function filteredArchives() {
+  const query = state.activeQuery.trim().toLowerCase();
+  return state.reports.filter(report => !query || `${report.date} ${report.title}`.toLowerCase().includes(query));
+}
+
 function renderArchiveList() {
-  if (!state.reports.length) {
-    nodes.archiveList.innerHTML = `<div class="emptyState">暂无归档</div>`;
+  const reports = filteredArchives();
+  if (!reports.length) {
+    nodes.archiveList.innerHTML = emptyState(state.reports.length ? "没有匹配的归档" : "暂无归档");
     return;
   }
-  nodes.archiveList.innerHTML = state.reports
+  nodes.archiveList.innerHTML = reports
     .map(
       (report) => `
         <button class="archiveRow" type="button" data-report-date="${escapeHtml(report.date)}">
@@ -523,7 +610,7 @@ function renderArchiveList() {
     .join("");
 }
 
-function openDeep(deepId) {
+function openDeep(deepId, fromLocation = false) {
   const report = state.report;
   const item = findDeep(report, deepId);
   if (!item) return;
@@ -556,6 +643,15 @@ function openDeep(deepId) {
 
   nodes.drawerBackdrop.hidden = false;
   nodes.deepDrawer.setAttribute("aria-hidden", "false");
+  const trigger = document.activeElement?.closest?.('button[data-deep-id]');
+  const triggers = nodes.shell.querySelectorAll('button[data-deep-id="' + CSS.escape(deepId) + '"]');
+  state.returnFocus = trigger || [...triggers].find(button => button.getClientRects().length) || nodes.viewTabs.querySelector('.is-active');
+  nodes.shell.inert = true;
+  document.body.dataset.focus = "true";
+  state.fx?.update({ paused: true });
+  nodes.deepDrawer.scrollTop = 0;
+  nodes.closeDrawer.focus({ preventScroll: true });
+  if (!fromLocation) syncUrl(true, deepId);
   state.currentDeepContext = {
     item_layer: "deep",
     item_id: item.id,
@@ -593,21 +689,50 @@ function renderEvidenceBox(evidence, contextItemId = "", directionId = "") {
       </div>
       <div class="evidenceBoxTitle">${escapeHtml(evidence.title || evidence.url || "未命名来源")}</div>
       <div class="evidenceBoxMeta">${escapeHtml(sourceLine)} · ${escapeHtml(formatShortDate(evidence.published_at))}</div>
+      ${evidence.original_title ? `<p class="abstract"><span class="sectionLabel">原文标题</span>${escapeHtml(evidence.original_title)}</p>` : ""}
       <p class="abstract">${escapeHtml(evidence.usage || "")}</p>
       <p class="abstract riskText">${escapeHtml(evidence.ad_risk || "")}</p>
       <a class="sourceButton" href="${escapeAttribute(evidence.url || "#")}" target="_blank" rel="noopener" data-evidence-id="${escapeHtml(evidence.id || "")}" data-context-item-id="${escapeHtml(contextItemId)}" data-direction-id="${escapeHtml(directionId)}" data-source-category="${escapeHtml(evidence.source_category || "")}">打开原文 ↗</a>
+      <button class="evidenceJump" type="button" data-show-evidence="${escapeHtml(evidence.id || "")}">在证据列表查看 ${escapeHtml(evidence.id || "")} →</button>
     </section>
   `;
 }
 
-function closeDrawer() {
+function closeDrawer(updateLocation = true) {
+  if (nodes.drawerBackdrop.hidden) return;
   nodes.drawerBackdrop.hidden = true;
   nodes.deepDrawer.setAttribute("aria-hidden", "true");
+  nodes.shell.inert = state.entryOpen;
+  document.body.dataset.focus = "false";
+  state.fx?.update({ paused: state.activeView === "evidence" });
+  if (updateLocation) syncUrl(false);
+  if (state.returnFocus?.isConnected && !state.entryOpen && state.returnFocus.getClientRects().length) state.returnFocus.focus({ preventScroll: true });
+  else if (!state.entryOpen) nodes.viewTabs.querySelector('.is-active')?.focus({ preventScroll: true });
+  state.currentDeepContext = null;
 }
 
 function renderLoadError(error) {
-  const message = error && error.message ? error.message : "未知错误";
-  nodes.coreList.innerHTML = `<div class="errorState">晨报加载失败：${escapeHtml(message)}</div>`;
+  if (error.requestSequence && error.requestSequence !== state.loadSequence) return;
+  setLoading(false);
+  nodes.loadErrorText.textContent = error.message?.includes("晨报") ? error.message : "晨报加载失败，请检查连接后重试。";
+  nodes.loadError.hidden = false;
+  document.querySelectorAll('.viewSection').forEach(section => section.hidden = true);
+  nodes.dateSelect.disabled = false;
+  nodes.resultStatus.textContent = "晨报读取失败";
+}
+
+function setLoading(loading) {
+  nodes.readerMain.setAttribute("aria-busy", String(loading));
+  nodes.loadStatus.hidden = !loading; nodes.loadError.hidden = true;
+  nodes.dateSelect.disabled = loading;
+  if (loading) {
+    nodes.prevDate.disabled = true; nodes.nextDate.disabled = true;
+    document.querySelectorAll('.viewSection').forEach(section => section.hidden = true);
+  }
+}
+
+function emptyState(title) {
+  return `<div class="emptyState"><strong>${escapeHtml(title)}</strong><p>试试其他关键词，或清除方向与强度筛选。</p><button class="lineButton" type="button" data-reset-filters>清除筛选</button></div>`;
 }
 
 function filterItems(items, fields) {
@@ -649,7 +774,7 @@ function visibleEvidenceItems(report) {
 function getVisibleCounts(report) {
   return {
     core: filterItems(report.core_items || [], ["title", "abstract", "recommendation_reason"]).length,
-    deep: filterItems(report.deep_items || [], ["title", "body", "core_argument", "impact", "recommendation_reason", "risk"]).length,
+    deep: filterItems(report.deep_items || [], ["title", "body", "core_argument", "impact", "recommendation_reason", "risk", "source_category"]).length,
     evidence: visibleEvidenceItems(report).length,
   };
 }
@@ -839,31 +964,88 @@ function escapeAttribute(value) {
 }
 
 function initTheme() {
-  let theme = "dark";
-  try {
-    theme = window.localStorage.getItem("inforadar-theme") || "dark";
-  } catch {
-    theme = "dark";
-  }
-  document.body.dataset.theme = theme;
-  nodes.themeToggle.textContent = theme === "light" ? "深色" : "浅色";
+  window.RadarAppearance.sync();
 }
 
-function toggleTheme() {
-  const next = document.body.dataset.theme === "light" ? "dark" : "light";
-  document.body.dataset.theme = next;
-  nodes.themeToggle.textContent = next === "light" ? "深色" : "浅色";
-  try {
-    window.localStorage.setItem("inforadar-theme", next);
-  } catch {
-    // Ignore storage errors in private contexts.
+function readRoute() {
+  const params = new URLSearchParams(location.search);
+  const date = params.get("date") || "";
+  return {
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "",
+    view: VIEWS.some(view => view.id === params.get("view")) ? params.get("view") : "core",
+    direction: DIRECTIONS.some(direction => direction.id === params.get("direction")) ? params.get("direction") : "all",
+    strength: STRENGTHS.some(strength => strength.id === params.get("strength")) ? params.get("strength") : "all",
+    query: params.get("q") || "",
+  };
+}
+
+function applyRoute(route) {
+  state.activeView = route.view; state.activeDirection = route.direction;
+  state.activeStrength = route.view === "deep" ? route.strength : "all";
+  state.activeQuery = route.query; nodes.searchInput.value = route.query;
+}
+
+function syncUrl(push = false, anchor = "") {
+  if (!state.report) return;
+  const url = new URL(location.href);
+  url.searchParams.set("date", state.report.date);
+  url.searchParams.set("view", state.activeView);
+  for (const [key, value, fallback] of [["direction", state.activeDirection, "all"], ["strength", state.activeStrength, "all"], ["q", state.activeQuery.trim(), ""]]) {
+    if (value !== fallback) url.searchParams.set(key, value); else url.searchParams.delete(key);
+  }
+  url.hash = anchor;
+  if (url.href !== location.href) history[push ? "pushState" : "replaceState"]({}, "", url);
+}
+
+async function restoreLocation() {
+  const route = readRoute();
+  if (state.entryOpen) enterReader();
+  closeDrawer(false);
+  const targetDate = route.date || state.reports[0]?.date;
+  if (targetDate && targetDate !== state.report?.date) return loadReportByDate(targetDate, route);
+  applyRoute(route); renderReport(); applyAnchor();
+}
+
+function applyAnchor() {
+  if (!state.report) return;
+  const id = location.hash.slice(1);
+  if (!/^[CDE]\d+$/.test(id)) return;
+  if (id.startsWith("D")) { openDeep(id, true); return; }
+  if (id.startsWith("E") || id.startsWith("C")) {
+    state.activeView = id.startsWith("E") ? "evidence" : "core"; state.activeDirection = "all"; state.activeQuery = ""; state.activeStrength = "all";
+    nodes.searchInput.value = ""; renderReport(); syncUrl(false, id);
+  }
+  const target = document.getElementById(id);
+  if (target && !target.closest('[hidden]')) {
+    target.scrollIntoView({ block: "center", behavior: "instant" });
+    target.setAttribute("tabindex", "-1"); target.focus({ preventScroll: true });
   }
 }
 
 function initEntrance() {
-  const skip = () => nodes.entrance.classList.add("is-hidden");
-  nodes.entrance.addEventListener("click", skip);
-  window.setTimeout(skip, 3150);
+  let seen = false;
+  try { seen = localStorage.getItem("inforadar-entered") === "1" || returningReader; } catch { /* Optional storage. */ }
+  if (!seen && !location.search && !location.hash) showEntrance();
+  else document.body.dataset.stage = "reading";
+}
+
+function showEntrance() {
+  closeDrawer(false);
+  state.entryReturnFocus = document.activeElement;
+  state.entryOpen = true; nodes.entrance.hidden = false;
+  document.querySelector("#enterReader").innerHTML = `${state.report ? "继续阅读本期晨报" : "进入今日晨报"} <span aria-hidden="true">↗</span>`;
+  nodes.shell.inert = true; document.body.dataset.stage = "entry";
+  state.fx?.update({ mode: "entrance", intensity: undefined, paused: false });
+  document.querySelector("#enterReader").focus({ preventScroll: true });
+}
+
+function enterReader() {
+  state.entryOpen = false; nodes.entrance.hidden = true;
+  nodes.shell.inert = false; document.body.dataset.stage = "reading";
+  try { localStorage.setItem("inforadar-entered", "1"); } catch { /* Optional storage. */ }
+  state.fx?.update({ mode: "reading", intensity: .5, paused: state.activeView === "evidence" });
+  if (state.entryReturnFocus?.isConnected && state.entryReturnFocus !== document.body) state.entryReturnFocus.focus({ preventScroll: true });
+  else nodes.readerMain.focus({ preventScroll: true });
 }
 
 function trackSelection() {
@@ -1044,142 +1226,12 @@ function currentScrollDepth() {
 }
 
 function initAmbientFx() {
-  const canvas = nodes.ambientCanvas;
-  const dot = nodes.cursorDot;
-  const ring = nodes.cursorRing;
-  const context = canvas ? canvas.getContext("2d") : null;
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const finePointer = window.matchMedia("(any-pointer:fine)").matches;
-  document.body.dataset.cfx = finePointer ? "1" : "0";
-  if (!finePointer) {
-    dot.style.display = "none";
-    ring.style.display = "none";
-  }
-
-  const fx = {
-    mx: -500,
-    my: -500,
-    rx: -500,
-    ry: -500,
-    rs: 1,
-    hover: false,
-    seen: false,
-    parts: [],
-    width: 0,
-    height: 0,
-    frame: 0,
-    gold: "201,169,110",
-  };
-  state.fx = fx;
-
-  const makePart = (anywhere) => {
-    const depth = 0.25 + Math.random() * 0.75;
-    return {
-      x: anywhere ? Math.random() * fx.width : -12,
-      y: Math.random() * fx.height,
-      r: 0.5 + depth * 1.4,
-      s: 0.1 + depth * 0.5,
-      a: 0.06 + depth * 0.2,
-      tw: Math.random() * 6.28,
-      twS: 0.004 + Math.random() * 0.02,
-    };
-  };
-
-  const resize = () => {
-    if (!canvas || !context) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    fx.width = window.innerWidth;
-    fx.height = window.innerHeight;
-    canvas.width = fx.width * dpr;
-    canvas.height = fx.height * dpr;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const count = Math.min(150, Math.round((fx.width * fx.height) / 11000));
-    fx.parts = Array.from({ length: count }, () => makePart(true));
-  };
-
-  const readGold = () => {
-    const value = getComputedStyle(document.body).getPropertyValue("--gold").trim();
-    const match = value.match(/^#([0-9a-fA-F]{6})$/);
-    if (!match) return;
-    const hex = match[1];
-    fx.gold = `${parseInt(hex.slice(0, 2), 16)},${parseInt(hex.slice(2, 4), 16)},${parseInt(hex.slice(4, 6), 16)}`;
-  };
-
-  const onMove = (event) => {
-    if (!fx.seen) {
-      fx.rx = event.clientX;
-      fx.ry = event.clientY;
-    }
-    fx.mx = event.clientX;
-    fx.my = event.clientY;
-    fx.seen = true;
-    fx.hover = event.target instanceof Element
-      ? !!event.target.closest("a,button,input,select,[data-cursor]")
-      : false;
-  };
-
-  const onLeave = () => {
-    fx.mx = -500;
-    fx.my = -500;
-    fx.seen = false;
-    dot.style.transform = "translate(-200px, -200px)";
-    ring.style.transform = "translate(-200px, -200px)";
-    ring.style.opacity = "0";
-  };
-
-  window.addEventListener("resize", resize);
-  window.addEventListener("PointerEvent" in window ? "pointermove" : "mousemove", onMove);
-  document.documentElement.addEventListener("mouseleave", onLeave);
-  resize();
-  readGold();
-
-  const loop = () => {
-    fx.raf = requestAnimationFrame(loop);
-    fx.frame += 1;
-    if (fx.frame % 90 === 0) readGold();
-
-    if (finePointer && fx.seen) {
-      dot.style.transform = `translate(${fx.mx}px, ${fx.my}px)`;
-      fx.rx += (fx.mx - fx.rx) * 0.16;
-      fx.ry += (fx.my - fx.ry) * 0.16;
-      const targetScale = fx.hover ? 0.55 : 1;
-      fx.rs += (targetScale - fx.rs) * 0.2;
-      ring.style.transform = `translate(${fx.rx.toFixed(1)}px, ${fx.ry.toFixed(1)}px) scale(${fx.rs.toFixed(3)})`;
-      ring.style.opacity = fx.hover ? "0.9" : "0.5";
-    }
-
-    if (!context || document.hidden) return;
-    context.clearRect(0, 0, fx.width, fx.height);
-
-    if (fx.mx > -100) {
-      const glow = context.createRadialGradient(fx.mx, fx.my, 0, fx.mx, fx.my, 240);
-      glow.addColorStop(0, `rgba(${fx.gold},0.055)`);
-      glow.addColorStop(1, `rgba(${fx.gold},0)`);
-      context.fillStyle = glow;
-      context.fillRect(fx.mx - 240, fx.my - 240, 480, 480);
-    }
-
-    fx.parts.forEach((part) => {
-      if (!reduceMotion) {
-        part.x += part.s;
-        part.tw += part.twS;
-        part.y += Math.sin(part.tw) * 0.06;
-        if (part.x > fx.width + 12) {
-          part.x = -12;
-          part.y = Math.random() * fx.height;
-        }
-      }
-      const dx = part.x - fx.mx;
-      const dy = part.y - fx.my;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      const boost = distance < 200 ? 1 - distance / 200 : 0;
-      const alpha = Math.max(0, Math.min(0.85, part.a + boost * 0.5 + Math.sin(part.tw * 2) * 0.02));
-      context.beginPath();
-      context.arc(part.x, part.y, part.r + boost * 0.7, 0, 6.2832);
-      context.fillStyle = `rgba(${fx.gold},${alpha.toFixed(3)})`;
-      context.fill();
+  // Controls are ready before the shader is fetched and progressively revealed.
+  requestAnimationFrame(() => {
+    state.fx = new window.BlackholeBackground(document.querySelector("#blackholeBackground"), {
+      mode: state.entryOpen ? "entrance" : "reading",
+      intensity: state.entryOpen ? undefined : state.activeView === "core" ? .5 : .32,
+      paused: !nodes.drawerBackdrop.hidden || state.activeView === "evidence",
     });
-  };
-
-  loop();
+  });
 }

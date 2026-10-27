@@ -4,23 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="theme-color" content="#0e0f11" />
+    <meta name="theme-color" content="#0b0f14" />
     <title>API 配置 · 信息雷达</title>
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="/assets/settings.css?v=20260713-credentials-1" />
+    <script src="/assets/appearance.js?v=20261027-visual-4"></script>
+    <link rel="stylesheet" href="/assets/design-tokens.css?v=20261027-visual-4" />
+    <link rel="stylesheet" href="/assets/blackhole.css?v=20261027-visual-5" />
+    <link rel="stylesheet" href="/assets/settings.css?v=20261027-visual-4" />
   </head>
   <body>
-    <div class="scanField" aria-hidden="true"></div>
+    <div id="blackholeBackground" class="blackholeBackground" aria-hidden="true"><canvas></canvas></div>
 
     <header class="settingsHeader">
       <a class="backLink" href="/">← 返回信息雷达</a>
-      <div class="localSeal"><span aria-hidden="true"></span>LOCALHOST ONLY</div>
+      <div class="settingsHeaderActions"><div class="localSeal"><span aria-hidden="true"></span>LOCALHOST ONLY</div><button class="lineButton" type="button" data-motion-toggle>动态背景</button><button class="lineButton" type="button" data-theme-toggle>浅色</button></div>
     </header>
 
     <main class="settingsShell">
@@ -200,6 +197,7 @@
       <span>密钥不回显 · 不写入浏览器存储 · .env 已被 Git 忽略</span>
     </footer>
 
-    <script src="/assets/settings.js?v=20260713-credentials-1"></script>
+    <script src="/assets/blackhole.js?v=20261027-visual-4"></script>
+    <script src="/assets/settings.js?v=20261027-visual-4"></script>
   </body>
 </html>

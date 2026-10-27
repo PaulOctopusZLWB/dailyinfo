@@ -1,0 +1,33 @@
+.blackholeBackground {
+  position: fixed; inset: 0 0 auto; height: 560px; z-index: 0;
+  overflow: hidden; pointer-events: none; user-select: none;
+  contain: strict; opacity: .45;
+  mask-image: linear-gradient(#000 50%, transparent 100%);
+  transition: opacity 500ms var(--ease);
+}
+.blackholeBackground::before {
+  content: ""; position: absolute; inset: 0;
+  background: url('/assets/blackhole-dark.webp') 83% 46% / 500px auto no-repeat;
+}
+.blackholeBackground canvas {
+  display: block; width: 100%; height: 100%; opacity: 0;
+  transition: opacity 900ms ease;
+}
+.blackholeBackground[data-renderer="webgl"] canvas { opacity: 1; }
+.blackholeBackground[data-renderer="webgl"]::before { opacity: 0; }
+body[data-stage="entry"] .blackholeBackground {
+  z-index: 0; height: 100svh; opacity: 1; mask-image: none;
+}
+body[data-stage="entry"] .blackholeBackground::before {
+  background-position: 80% 50%; background-size: min(78vw, 1100px) auto;
+}
+body[data-focus="true"] .blackholeBackground { opacity: .12; }
+:root[data-theme="light"] .blackholeBackground { opacity: .7; }
+:root[data-theme="light"] .blackholeBackground[data-renderer="static"]::before {
+  opacity: 1; background-image: url('/assets/blackhole-light.webp');
+}
+:root[data-theme="light"] body[data-stage="entry"] .blackholeBackground { opacity: 1; }
+@media (max-width: 640px) {
+  body[data-stage="entry"] .blackholeBackground { height: 32svh; top: 85px; }
+  body[data-stage="entry"] .blackholeBackground::before { background-size: 100% auto; background-position: center; }
+}

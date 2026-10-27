@@ -3,39 +3,45 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0e0f11" />
+    <meta name="theme-color" content="#0b0f14" />
     <title>信息雷达</title>
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="/assets/styles.css?v=20260707-reader-comments-2" />
+    <script src="/assets/appearance.js?v=20261027-visual-4"></script>
+    <link rel="stylesheet" href="/assets/design-tokens.css?v=20261027-visual-4" />
+    <link rel="stylesheet" href="/assets/blackhole.css?v=20261027-visual-5" />
+    <link rel="stylesheet" href="/assets/styles.css?v=20261027-visual-5" />
   </head>
   <body>
-    <canvas id="ambientCanvas" class="ambientCanvas" aria-hidden="true"></canvas>
-    <div id="cursorRing" class="cursorRing" aria-hidden="true"></div>
-    <div id="cursorDot" class="cursorDot" aria-hidden="true"></div>
-
-    <div id="entrance" class="entrance" aria-label="跳过启幕">
-      <div class="entranceRadar" aria-hidden="true">
-        <span></span>
+    <div id="blackholeBackground" class="blackholeBackground" aria-hidden="true"><canvas id="ambientCanvas"></canvas></div>
+    <section id="entrance" class="entrance" role="dialog" aria-modal="true" aria-labelledby="entranceTitle" hidden>
+      <header class="entranceHeader">
+        <span class="entranceWordmark"><img src="/assets/brand-mark.svg" alt="" /> INFO RADAR</span>
+        <div class="appearanceControls">
+          <button class="lineButton motionToggle" type="button" data-motion-toggle>动态背景</button>
+          <button class="lineButton" type="button" data-theme-toggle>浅色</button>
+        </div>
+      </header>
+      <div class="entranceCopy">
+        <p class="eyebrow">DAILY BRIEF / 每日信息观察站</p>
+        <h1 id="entranceTitle">信息雷达<span>INFO RADAR</span></h1>
+        <p class="entranceTagline">聚焦信号，追溯证据。</p>
+        <p class="entranceDescription">从信息噪声中，找到值得阅读的判断。</p>
+        <button id="enterReader" class="primaryButton" type="button">进入今日晨报 <span aria-hidden="true">↗</span></button>
+        <p class="entrancePath">核心判断 <span>→</span> 深度阅读 <span>→</span> 来源回溯</p>
       </div>
-      <div class="entranceTitle">信息雷达</div>
-      <div class="entranceMeta">INFO RADAR · DAILY BRIEF</div>
-    </div>
+      <footer class="entranceFooter"><span>少一点噪声，多一点判断。</span><span>INFORMATION → SIGNAL</span></footer>
+    </section>
 
     <div class="appShell">
+      <a class="skipLink" href="#readerMain">跳到阅读内容</a>
       <header class="topbar">
-        <div class="brandLockup">
-          <span class="brandMark" aria-hidden="true"><img src="/assets/favicon.svg" alt="" /></span>
+        <button id="showEntrance" class="brandLockup" type="button" aria-label="信息雷达品牌入口">
+          <span class="brandMark" aria-hidden="true"><img src="/assets/brand-mark.svg" alt="" /></span>
           <div>
             <div class="brand">信息雷达</div>
             <div class="subtitle">INFO RADAR</div>
           </div>
-        </div>
+        </button>
         <div class="topbarSpacer"></div>
         <div class="reportControls">
           <div class="dateDeck" aria-label="晨报日期翻页">
@@ -48,23 +54,34 @@
             <button id="nextDate" class="pageTurn" type="button" aria-label="下一期">›</button>
           </div>
           <a class="lineButton settingsLink" href="/settings" aria-label="打开 API 配置">配置</a>
-          <button id="themeToggle" class="lineButton" type="button">浅色</button>
+          <div class="appearanceControls">
+            <button id="motionToggle" class="lineButton motionToggle" type="button" data-motion-toggle>动态背景</button>
+            <button id="themeToggle" class="lineButton" type="button" data-theme-toggle>浅色</button>
+          </div>
         </div>
       </header>
 
+      <div class="readerIntro">
+        <div><p class="eyebrow">THE DAILY SIGNAL</p><p class="readerThesis">聚焦信号，<span>追溯证据。</span></p></div>
+        <p class="readingGuide">从核心判断出发<br />沿编号读深一层，回到来源。</p>
+      </div>
       <nav class="readerNav" aria-label="读者视图">
-        <div id="viewTabs" class="viewTabs"></div>
-        <div id="statsLine" class="statsLine"></div>
+        <div class="viewBar"><div id="viewTabs" class="viewTabs"></div><span class="navHint">READ · TRACE · KEEP</span></div>
         <div class="filterStrip">
           <div id="categoryTabs" class="categoryTabs" aria-label="方向筛选"></div>
-          <div id="strengthFilters" class="strengthFilters" aria-label="证据强度筛选"></div>
+          <div class="filterTools">
+          <div id="strengthFilters" class="strengthFilters" aria-label="证据强度筛选" hidden></div>
           <label class="searchBox">
-            <input id="searchInput" type="search" placeholder="搜索标题与论述..." />
+            <span aria-hidden="true">⌕</span><input id="searchInput" type="search" aria-label="搜索标题与论述" placeholder="搜索标题与论述…" />
           </label>
+          </div>
         </div>
+        <div class="reportMeta"><p id="statsLine" class="statsLine"></p><span id="resultStatus" role="status" aria-live="polite"></span></div>
       </nav>
 
-      <main class="readerMain" data-api="/api/reports/latest">
+      <main id="readerMain" class="readerMain" data-api="/api/reports/latest" tabindex="-1" aria-busy="true">
+        <div id="loadStatus" class="loadStatus" role="status">正在读取晨报…</div>
+        <div id="loadError" class="errorState" role="alert" hidden><p id="loadErrorText"></p><button id="retryReport" class="lineButton" type="button">重新加载</button> <button id="latestReport" class="lineButton" type="button">查看最新一期</button></div>
         <section id="coreView" class="viewSection" aria-labelledby="coreTitle">
           <div class="sectionHead">
             <span>CORE</span>
@@ -104,12 +121,13 @@
 
       <footer class="readerFoot">
         <span>INFO RADAR v0 · LOCAL-FIRST</span>
-        <span>核心阅读 -> 深度阅读 -> 证据回溯 -> 原文</span>
+        <span>核心阅读 → 深度阅读 → 证据回溯 → 原文</span>
+        <details class="visualCredit"><summary>视觉来源</summary><p>黑洞视觉参考 <a href="https://fragcoord.xyz/s/bdf4dchf" target="_blank" rel="noopener">Blackhole · Xor ↗</a>。本站着色器独立编写，呈现艺术化流动效果。</p></details>
       </footer>
     </div>
 
     <div id="drawerBackdrop" class="drawerBackdrop" hidden>
-      <aside id="deepDrawer" class="deepDrawer" aria-hidden="true" aria-labelledby="drawerTitle">
+      <aside id="deepDrawer" class="deepDrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="drawerTitle" tabindex="-1">
         <div class="drawerHeader">
           <div>
             <div id="drawerMeta" class="drawerMeta">DEEP</div>
@@ -121,6 +139,8 @@
       </aside>
     </div>
 
-    <script src="/assets/app.js?v=20260722-cursor-follow-1"></script>
+    <noscript><p class="errorState">请启用 JavaScript 以读取晨报和证据。</p></noscript>
+    <script src="/assets/blackhole.js?v=20261027-visual-4"></script>
+    <script src="/assets/app.js?v=20261027-visual-5"></script>
   </body>
 </html>

@@ -11,6 +11,7 @@ init();
 
 async function init() {
   bindEvents();
+  requestAnimationFrame(() => new window.BlackholeBackground(document.querySelector('#blackholeBackground'), { mode: 'reading', paused: true }));
   await refreshStatus();
 }
 
@@ -123,7 +124,7 @@ function showNotice(message, isError) {
   pageNotice.hidden = false;
   pageNotice.textContent = message;
   pageNotice.classList.toggle("error", isError);
-  pageNotice.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  pageNotice.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? "instant" : "smooth", block: "nearest" });
 }
 
 async function responseMessage(response) {

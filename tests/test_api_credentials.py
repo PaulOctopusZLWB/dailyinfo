@@ -143,6 +143,7 @@ def test_reader_links_to_local_api_settings() -> None:
 
     assert 'href="/settings"' in html
     assert "SOURCE CREDENTIAL BAY" in Path("web/settings.html").read_text(encoding="utf-8")
-    assert "prefers-reduced-motion" in css
+    assert "prefers-reduced-motion" in Path("web/design-tokens.css").read_text(encoding="utf-8")
+    assert "var(--card)" in css
     assert "localStorage" not in js
     assert "/api/settings/credentials" in js

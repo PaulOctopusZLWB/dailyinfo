@@ -345,13 +345,22 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     assert 'id="ambientCanvas"' in response.text
     assert 'id="deepDrawer"' in response.text
     assert '<span class="pathIcon">1</span>' not in response.text
-    assert "今日晨报" not in response.text
+    assert "进入今日晨报" in response.text
+    assert 'id="enterReader"' in response.text
+    assert 'aria-modal="true"' in response.text
+    assert "fonts.googleapis.com" not in response.text
+    assert "<iframe" not in response.text
+    for asset in ("design-tokens.css", "appearance.js", "blackhole.js", "blackhole.frag",
+                  "blackhole.css", "blackhole-dark.webp", "blackhole-light.webp"):
+        asset_response = client.get(f"/assets/{asset}")
+        assert asset_response.status_code == 200
+        assert len(asset_response.content) > 100
     assert "今日信号" not in response.text
     assert "核心阅读区优先" not in response.text
     assert "/api/reports/latest" in response.text
     assert "我的收藏" not in response.text
     assert '<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />' in response.text
-    assert '<img src="/assets/favicon.svg" alt="" />' in response.text
+    assert '<img src="/assets/brand-mark.svg" alt="" />' in response.text
 
     favicon = client.get("/assets/favicon.svg")
     assert favicon.status_code == 200
@@ -359,10 +368,11 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     assert "一道雷达扫描线聚焦到高价值信号" in favicon.text
 
     css = Path("web/styles.css").read_text(encoding="utf-8")
-    assert "ambientCanvas" in css
-    assert "Ambient particle background contract" in css
-    assert "--content-max" in css
-    assert "--page-gutter" in css
+    tokens = Path("web/design-tokens.css").read_text(encoding="utf-8")
+    background_css = Path("web/blackhole.css").read_text(encoding="utf-8")
+    assert "blackholeBackground" in background_css
+    assert "--content-max" in tokens
+    assert "--page-gutter" in tokens
     assert "pointer-events: none" in css
     assert "--goldDim" in css
     assert ".drawerBackdrop" in css
@@ -371,7 +381,8 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     assert ".pageTurn" in css
     assert ".strengthFilters[hidden]" in css
     assert ".trackTarget" in css
-    assert "prefers-reduced-motion" in css
+    assert "prefers-reduced-motion" in tokens
+    assert "pointer-events: none" in background_css
     assert "analyticsSummary" not in css
     assert "heatGrid" not in css
     assert "topReadList" not in css
@@ -379,11 +390,10 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     js = Path("web/app.js").read_text(encoding="utf-8")
     assert "initAmbientFx" in js
     assert "ambientCanvas" in js
-    assert "cursorRing" in js
-    assert 'matchMedia("(any-pointer:fine)")' in js
-    assert '"pointermove" : "mousemove"' in js
-    assert "fx.rx = event.clientX" in js
-    assert "fx.seen = false" in js
+    assert "BlackholeBackground" in js
+    assert "readRoute" in js
+    assert "restoreLocation" in js
+    assert "nodes.shell.inert" in js
     assert "viewTabs" in js
     assert "prevDate" in js
     assert "nextDate" in js

@@ -95,6 +95,48 @@ CLI 会自动读取当前目录 `.env`，但不会覆盖已经在 shell 中 expo
 
 ## Web Reader
 
+### 视觉预览与黑洞背景（2026-10-27）
+
+前端仍为原生 HTML/CSS/JavaScript，由现有 FastAPI /assets 直接提供，无 Node 构建或新增运行依赖。共享变量在 web/design-tokens.css，偏好在 web/appearance.js。正文、生成规则、证据评价与服务端统计逻辑保持原有实现。
+
+    uv sync --frozen --dev
+    uv run info-radar web --host 127.0.0.1 --port 8791 \
+      --reports-dir /path/to/published \
+      --credentials-path /path/to/preview.env
+
+只有读者入口，无账号系统。新读者根路径显示可立即进入的品牌页；已有匿名阅读标识、日期查询或内容锚点直接到达目标。链接格式：
+
+核心卡片的每条关联深读是一个完整按钮，包含 D 编号、真实深读标题与“展开深读 →”。编号、标题和右侧操作共享同一点击与键盘目标；多个关联项逐条显示。缺失关联会显示明确的不可用状态。
+
+读者页页头吸顶，日期、配置、主题与背景开关在下拉时仍可操作；导航与筛选随正文滚动。页头使用实底，并为内容定位保留滚动间距。
+
+    /?date=2026-10-27&view=core
+    /?date=2026-10-27&view=deep#D1
+    /?date=2026-10-27&view=evidence#E1
+    /?date=2026-10-27&view=archive&q=2026-10
+
+“静态背景”冻结当前画面，重新开启后从同一时间继续；系统减少动态效果会只绘制一帧。切换主题会在同一动画时刻重绘对应配色。只有 WebGL 不可用、编译失败或上下文丢失时，才使用由同一着色器生成的本地静帧。
+
+复用组件：
+
+    const background = new BlackholeBackground(host, {
+      mode: "entrance", // 或 "reading"
+      speed: 0.55, intensity: 2.1,
+      warm: "#f6a12f", cool: "#247cff",
+      position: [0.73, 0.5], scale: 1.16,
+      resolution: 0.72, pixelRatio: 1.5, maxFPS: 30,
+      paused: false,
+    });
+    background.update({mode: "reading", intensity: 0.5, paused: true});
+    background.destroy(); // 卸载时释放 GPU、计时器与监听器
+
+未传入的参数跟随模式默认值；更新为 undefined 可恢复默认值。阅读模式最多 18 帧/秒，低功耗设备最多 15 帧/秒；帧缓冲上限分别为 72 万与 30 万像素。隐藏页面、滚动离开页头或集中阅读时取消渲染调度。主题与背景偏好仅保存在本浏览器。
+
+    PYTHONPATH=src .venv/bin/python -m pytest -q
+    node --test tests/test_blackhole.mjs
+
+参考与使用范围见 web/THIRD_PARTY_NOTICES.md。本地预览不运行 ops/bin/update-hosted.sh 或安装常驻服务。生产更新按既有托管门执行，另行部署。
+
 未安装常驻服务时，发布后的 JSON 默认写入 `.info_radar/published`。本机读者页启动方式：
 
 ```bash
