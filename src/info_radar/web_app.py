@@ -1,7 +1,9 @@
 import json
 import math
 import os
-from collections import defaultdict
+import re
+import threading
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -9,11 +11,16 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from info_radar.api_credentials import ApiCredentialStore, CredentialValidationError
+
+
+REPORT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MAX_ANALYTICS_PAYLOAD_BYTES = 64_000
+MAX_ANALYTICS_EVENTS_PER_BATCH = 100
+MAX_DEDUP_EVENT_IDS = 10_000
 
 
 def create_app(
@@ -56,6 +63,8 @@ def create_app(
 
     @app.get("/api/reports/{report_date}")
     def get_report(report_date: str) -> dict[str, Any]:
+        if not REPORT_DATE_RE.match(report_date):
+            raise HTTPException(status_code=400, detail=f"Invalid report date format: {report_date}")
         report = repository.get_report(report_date)
         if report is None:
             raise HTTPException(status_code=404, detail=f"Report not found: {report_date}")
@@ -70,16 +79,55 @@ def create_app(
         if settings_local_only and not client_host_is_loopback(client_host):
             raise HTTPException(status_code=403, detail="API settings are available from localhost only")
 
+    @app.get("/api/ops/health")
+    def ops_health(request: Request) -> dict[str, Any]:
+        require_local_settings_access(request)
+        reports = repository.list_reports()
+        latest = repository.latest_report() if reports else None
+        latest_date = reports[0]["date"] if reports else ""
+        age_hours = _report_age_hours(latest_date)
+        return {
+            "status": "ok" if (reports and (age_hours is None or age_hours <= 26.0)) else "degraded",
+            "reports_dir": str(repository.reports_dir),
+            "reports_dir_exists": repository.reports_dir.exists(),
+            "report_count": len(reports),
+            "latest_report_date": latest_date,
+            "report_age_hours": age_hours,
+            "stale": bool(age_hours is not None and age_hours > 26.0),
+            "latest_run_stats": latest.get("run_stats", {}) if isinstance(latest, dict) else {},
+        }
+
     @app.post("/api/analytics/events")
     async def record_analytics_events(request: Request) -> dict[str, int]:
-        payload = await request.json()
-        events = payload.get("events", payload if isinstance(payload, list) else [])
+        content_length = _safe_int(request.headers.get("content-length"))
+        if content_length > MAX_ANALYTICS_PAYLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Analytics payload is too large")
+        raw_body = await request.body()
+        if len(raw_body) > MAX_ANALYTICS_PAYLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Analytics payload is too large")
+        try:
+            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+        except (UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if isinstance(payload, dict):
+            events = payload.get("events", [])
+        elif isinstance(payload, list):
+            events = payload
+        else:
+            raise HTTPException(status_code=400, detail="Payload must be an object or list")
         if not isinstance(events, list):
             raise HTTPException(status_code=400, detail="events must be a list")
+        if len(events) > MAX_ANALYTICS_EVENTS_PER_BATCH:
+            raise HTTPException(
+                status_code=400,
+                detail=f"At most {MAX_ANALYTICS_EVENTS_PER_BATCH} events allowed per batch",
+            )
         return {"accepted": analytics.record_events(events)}
 
     @app.get("/api/analytics/summary")
     def analytics_summary(date: str = Query(..., min_length=10, max_length=10)) -> dict[str, Any]:
+        if not REPORT_DATE_RE.match(date):
+            raise HTTPException(status_code=400, detail=f"Invalid date format: {date}")
         return analytics.summary(date)
 
     @app.get("/api/analytics/recent")
@@ -154,20 +202,18 @@ def create_app(
 class ReportRepository:
     def __init__(self, reports_dir: Path | str):
         self.reports_dir = Path(reports_dir)
+        self._summary_cache: dict[Path, tuple[int, int, dict[str, Any]]] = {}
+        self._lock = threading.Lock()
 
     def list_reports(self) -> list[dict[str, Any]]:
         reports = []
-        for path in self._report_paths():
-            report = self._read_report(path)
-            reports.append(
-                {
-                    "date": report.get("date", path.stem),
-                    "title": report.get("title", path.stem),
-                    "core_count": len(report.get("core_items", [])),
-                    "deep_count": len(report.get("deep_items", [])),
-                    "evidence_count": len(report.get("evidence_items", [])),
-                }
-            )
+        current_paths = self._report_paths()
+        with self._lock:
+            stale_keys = [path for path in self._summary_cache if path not in current_paths]
+            for path in stale_keys:
+                self._summary_cache.pop(path, None)
+        for path in current_paths:
+            reports.append(self._cached_summary(path))
         return reports
 
     def latest_report(self) -> dict[str, Any] | None:
@@ -177,8 +223,11 @@ class ReportRepository:
         return self._read_report(paths[0])
 
     def get_report(self, report_date: str) -> dict[str, Any] | None:
-        path = self.reports_dir / f"{report_date}.json"
-        if not path.exists():
+        if not REPORT_DATE_RE.match(report_date):
+            return None
+        root = self.reports_dir.resolve()
+        path = (self.reports_dir / f"{report_date}.json").resolve()
+        if not path.is_relative_to(root) or not path.exists():
             return None
         return self._read_report(path)
 
@@ -209,10 +258,32 @@ class ReportRepository:
                     )
         return results
 
+    def _cached_summary(self, path: Path) -> dict[str, Any]:
+        stat = path.stat()
+        with self._lock:
+            cached = self._summary_cache.get(path)
+            if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+                return dict(cached[2])
+        report = self._read_report(path)
+        summary = {
+            "date": report.get("date", path.stem),
+            "title": report.get("title", path.stem),
+            "core_count": len(report.get("core_items", [])),
+            "deep_count": len(report.get("deep_items", [])),
+            "evidence_count": len(report.get("evidence_items", [])),
+        }
+        with self._lock:
+            self._summary_cache[path] = (stat.st_mtime_ns, stat.st_size, summary)
+        return dict(summary)
+
     def _report_paths(self) -> list[Path]:
         if not self.reports_dir.exists():
             return []
-        return sorted(self.reports_dir.glob("*.json"), key=lambda path: path.stem, reverse=True)
+        return sorted(
+            (p for p in self.reports_dir.glob("*.json") if REPORT_DATE_RE.match(p.stem)),
+            key=lambda path: path.stem,
+            reverse=True,
+        )
 
     def _read_report(self, path: Path) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -234,22 +305,44 @@ class AnalyticsRepository:
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
+        self._write_lock = threading.Lock()
+        self._seen_event_ids: set[str] = set()
+        self._seen_event_queue: deque[str] = deque()
 
     def record_events(self, events: list[Any]) -> int:
         normalized = [event for event in (self._normalize_event(raw) for raw in events) if event]
         if not normalized:
             return 0
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as handle:
+        with self._write_lock:
+            deduped = []
             for event in normalized:
-                handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
-        return len(normalized)
+                event_id = event.get("event_id", "")
+                if event_id:
+                    if event_id in self._seen_event_ids:
+                        continue
+                    self._remember_event_id(event_id)
+                deduped.append(event)
+            if not deduped:
+                return 0
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as handle:
+                for event in deduped:
+                    handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+            return len(deduped)
+
+    def _remember_event_id(self, event_id: str) -> None:
+        self._seen_event_ids.add(event_id)
+        self._seen_event_queue.append(event_id)
+        while len(self._seen_event_queue) > MAX_DEDUP_EVENT_IDS:
+            expired = self._seen_event_queue.popleft()
+            self._seen_event_ids.discard(expired)
 
     def summary(self, report_date: str) -> dict[str, Any]:
-        events = [event for event in self._read_events() if event.get("report_date") == report_date]
-        attributed_events = self._attribute_visits(events)
+        raw_events = [event for event in self._read_events() if event.get("report_date") == report_date]
+        attributed_events = self._attribute_visits(raw_events)
+        events = [event for event in attributed_events if not self._is_test_session(event.get("session_id", ""))]
         sessions = {event.get("session_id") for event in events if event.get("session_id")}
-        visits = {event.get("visit_id") for event in attributed_events if event.get("visit_id")}
+        visits = {event.get("visit_id") for event in events if event.get("visit_id")}
         item_view_ms = 0
         page_active_ms = 0
         source_opens = 0
@@ -259,7 +352,7 @@ class AnalyticsRepository:
         source_categories: dict[str, int] = defaultdict(int)
         for event in events:
             event_type = event.get("event_type")
-            duration_ms = _safe_int(event.get("duration_ms"))
+            duration_ms = max(0, _safe_int(event.get("duration_ms")))
             if event_type == "item_view":
                 item_view_ms += duration_ms
                 item_key = (event.get("item_layer") or "", event.get("item_id") or "")
@@ -278,7 +371,7 @@ class AnalyticsRepository:
                     item["duration_ms"] += duration_ms
                     item["views"] += 1
             elif event_type == "page_heartbeat":
-                page_active_ms += duration_ms
+                page_active_ms += min(duration_ms, self.active_heartbeat_cap_ms)
             elif event_type == "deep_open":
                 deep_opens += 1
             elif event_type == "source_open":
@@ -299,7 +392,7 @@ class AnalyticsRepository:
             "source_opens": source_opens,
             "text_selections": text_selections,
             "top_items": sorted(top_items.values(), key=lambda item: (-item["duration_ms"], item["item_id"]))[:8],
-            "hot_items": self._hot_items(attributed_events),
+            "hot_items": self._hot_items(events),
             "source_categories": [
                 {"source_category": category, "events": count}
                 for category, count in sorted(source_categories.items(), key=lambda item: (-item[1], item[0]))
@@ -395,6 +488,7 @@ class AnalyticsRepository:
         if not self.path.exists():
             return []
         events = []
+        seen_ids: set[str] = set()
         for line in self.path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
@@ -402,8 +496,14 @@ class AnalyticsRepository:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(event, dict):
-                events.append(event)
+            if not isinstance(event, dict):
+                continue
+            event_id = event.get("event_id") or ""
+            if event_id:
+                if event_id in seen_ids:
+                    continue
+                seen_ids.add(event_id)
+            events.append(event)
         return events
 
     def _normalize_event(self, raw: Any) -> dict[str, Any] | None:
@@ -429,6 +529,7 @@ class AnalyticsRepository:
             "context_item_id": _clean_string(raw.get("context_item_id"), 24),
             "direction_id": _clean_string(raw.get("direction_id"), 40),
             "source_category": _clean_string(raw.get("source_category"), 40),
+            "source_id": _clean_string(raw.get("source_id"), 80),
             "query": _clean_string(raw.get("query"), 80),
             "filter_type": _clean_string(raw.get("filter_type"), 40),
             "filter_value": _clean_string(raw.get("filter_value"), 80),
@@ -575,6 +676,15 @@ def client_host_is_loopback(host: str) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _report_age_hours(latest_date: str) -> float | None:
+    if not latest_date or not REPORT_DATE_RE.match(latest_date):
+        return None
+    tz = ZoneInfo("Asia/Shanghai")
+    report_day = datetime.strptime(latest_date, "%Y-%m-%d").replace(hour=8, tzinfo=tz)
+    delta = datetime.now(tz) - report_day
+    return round(max(0.0, delta.total_seconds() / 3600.0), 1)
 
 
 def _clean_string(value: Any, max_length: int) -> str:

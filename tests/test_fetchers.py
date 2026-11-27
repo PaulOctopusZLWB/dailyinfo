@@ -109,10 +109,121 @@ def test_github_token_does_not_enable_issue_collection(monkeypatch) -> None:
     assert items[0].title == "v1 release"
 
 
-def test_github_high_priority_preserves_legacy_issue_collection() -> None:
-    src = replace(source("github", "https://github.com/example/agent-workflow"), priority=75)
+def test_github_high_priority_defaults_to_releases_only() -> None:
+    src = replace(source("github", "https://github.com/example/agent-workflow"), priority=90)
 
-    assert build_github_api_urls(src)[-1].endswith("/issues?state=open&per_page=20")
+    assert build_github_api_urls(src) == [
+        "https://api.github.com/repos/example/agent-workflow/releases",
+    ]
+
+
+def test_github_parser_skips_prereleases_drafts_uses_tag_fallback_and_gates_issues() -> None:
+    src = replace(source("github", "https://github.com/example/agent-workflow"), github_include_issues=True)
+    payload = [
+        {"html_url": "https://github.com/example/agent-workflow/releases/tag/v1-rc1", "name": "rc1", "prerelease": True},
+        {"html_url": "https://github.com/example/agent-workflow/releases/tag/v1-draft", "name": "draft", "draft": True},
+        {"html_url": "https://github.com/example/agent-workflow/releases/tag/v2.0.0", "name": "", "tag_name": "v2.0.0", "body": "Stable release"},
+        {"html_url": "https://github.com/example/agent-workflow/issues/1", "title": "Low traction bug", "number": 1, "comments": 0, "reactions": {"total_count": 0}, "body": "broken"},
+        {"html_url": "https://github.com/example/agent-workflow/issues/2", "title": "RFC: New harness", "number": 2, "comments": 1, "labels": [{"name": "rfc"}], "body": "proposal"},
+        {"html_url": "https://github.com/example/agent-workflow/issues/3", "title": "Active issue", "number": 3, "comments": 5, "reactions": {"total_count": 1}, "body": "discussed"},
+    ]
+
+    items = parse_github_items(payload, src)
+
+    assert [item.title for item in items] == ["v2.0.0", "RFC: New harness", "Active issue"]
+    assert [item.item_kind for item in items] == ["release", "issue", "issue"]
+
+
+def test_parse_rss_prefers_richer_atom_content_and_detects_bozo_empty() -> None:
+    atom_xml = """
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>Deep Engineering Essay</title>
+    <link href="https://example.com/essay"/>
+    <updated>2026-11-26T08:00:00Z</updated>
+    <summary>Short teaser.</summary>
+    <content type="html">&lt;p&gt;Full rich body explaining the complete architecture and benchmark findings in detail.&lt;/p&gt;</content>
+  </entry>
+</feed>
+"""
+    items = parse_rss_feed(atom_xml, source("atom"), strict_bozo=True)
+    assert len(items) == 1
+    assert "Full rich body" in items[0].content_or_excerpt
+
+    from info_radar.fetchers import FeedParseError
+
+    with pytest.raises(FeedParseError):
+        parse_rss_feed("<html><body>Cloudflare challenge</body></html>", source("rss"), strict_bozo=True)
+
+
+def test_request_with_retries_does_not_retry_permanent_404_or_cert_errors(monkeypatch) -> None:
+    calls = []
+
+    class Resp404:
+        status_code = 404
+        headers = {}
+
+        def raise_for_status(self):
+            err = requests.HTTPError("404 Client Error: Not Found")
+            err.response = self
+            raise err
+
+    def fake_get_404(url, **kwargs):
+        calls.append(url)
+        return Resp404()
+
+    monkeypatch.setattr("info_radar.fetchers.requests.get", fake_get_404)
+    monkeypatch.setattr("info_radar.fetchers.RETRY_SLEEP_SECONDS", 0)
+    with pytest.raises(requests.RequestException):
+        request_with_retries("https://example.com/missing")
+    assert len(calls) == 1
+
+    calls.clear()
+
+    def fake_get_cert(url, **kwargs):
+        calls.append(url)
+        raise requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED: hostname mismatch")
+
+    monkeypatch.setattr("info_radar.fetchers.requests.get", fake_get_cert)
+    with pytest.raises(requests.RequestException):
+        request_with_retries("https://example.com/bad-cert")
+    assert len(calls) == 1
+
+
+def test_fetch_source_with_result_reports_skipped_no_auth_and_reuses_x_user_id(monkeypatch) -> None:
+    from info_radar.fetchers import fetch_source_with_result
+    from info_radar.models import SourceHealth
+
+    monkeypatch.delenv("X_BEARER_TOKEN", raising=False)
+    monkeypatch.delenv("TWITTER_BEARER_TOKEN", raising=False)
+    items, record, _ = fetch_source_with_result(source("x", "https://x.com/karpathy"))
+    assert items == []
+    assert record.status == "skipped_no_auth"
+
+    monkeypatch.setenv("X_BEARER_TOKEN", "tok")
+    seen_urls = []
+
+    class Resp:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [{"id": "999", "text": "Update on agent evals", "created_at": "2026-11-26T00:00:00Z"}]}
+
+    def fake_get(url, **kwargs):
+        seen_urls.append(url)
+        return Resp()
+
+    monkeypatch.setattr("info_radar.fetchers.requests.get", fake_get)
+    health = SourceHealth(source_id="x-source", cached_user_id="123", last_since_id="888")
+    items, record, updates = fetch_source_with_result(source("x", "https://x.com/karpathy"), health=health)
+    assert len(items) == 1
+    assert len(seen_urls) == 1
+    assert "since_id=888" in seen_urls[0]
+    assert updates["last_since_id"] == "999"
 
 
 def test_github_low_priority_without_token_fetches_releases_only(monkeypatch) -> None:

@@ -208,11 +208,32 @@ INFO_RADAR_ALLOWED_CLIENT_NETS=127.0.0.0/8,::1/128,10.0.0.0/8 ./ops/bin/run-web.
 - 当前观点抽象是本地规则层：会清洗 HTML、抽取 claim 句、用中文结构说明推荐理由；正式发布前需要按三层晨报协议做人工或 LLM 二次加工。
 - 网络抓取统一带 User-Agent，并对短时 SSL/超时失败做重试；失败源仍会显式写入日报。
 
+## CLI 维护与观测命令
+
+```bash
+# 查看 30 天内每个信源的失败率、候选入围数与正式发布转化率
+uv run info-radar audit-sources --days 30
+uv run info-radar audit-sources --days 30 --only-issues
+
+# 实时探活已启用信源（或单个源）的 HTTP 状态、bozo 解析与延迟，不写 staging
+uv run info-radar check-sources
+uv run info-radar check-sources --source rss-inductive-automation
+
+# 低摩擦手工剪藏受限中文源（微信/知识星球/B 站/工控群）写入 imports/inbox.jsonl
+uv run info-radar clip --url "https://example.com/post" --direction industrial_ai --note "核心结论与证据边界摘要"
+
+# 也支持用结构化 JSON IR（按 candidate_id 关联）确定性渲染并发布
+uv run info-radar publish --date 2026-11-27 --final-file path/to/brief.json --candidate-json .info_radar/staging/2026-11-27-candidates.json
+```
+
+每日托管执行包装脚本见 `ops/bin/run-daily-pipeline.sh`。
+
 ## Directions
 
-- 宏观 AI 前沿论点
-- 时序模型、时序算法、时序认知、时序应用前沿
-- 工业控制软件 + AI 结合前沿
-- 最佳使用 AI agent 的 GitHub 库、方法论、认知、讨论、重要观点
-- 面向人类的数字孪生
-- AI 时代的泛哲学讨论
+- 宏观 AI 前沿论点（`macro_ai`）
+- 时序模型、时序算法、时序认知、时序应用前沿（`temporal`）
+- 工业控制软件 + AI 结合前沿（`industrial_ai`）
+- 最佳使用 AI agent 的 GitHub 库、方法论、认知、讨论、重要观点（`ai_agents`）
+- 面向人类的数字孪生（`human_digital_twin`）
+- AI 时代的泛哲学讨论（`ai_philosophy`）
+- 数据驱动的动力系统重建与系统辨识（`dynamical_systems`）

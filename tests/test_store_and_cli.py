@@ -547,3 +547,228 @@ def test_cli_web_help_exposes_reader_service_options() -> None:
     assert "--reports-dir" in result.stdout
     assert "--host" in result.stdout
     assert "--port" in result.stdout
+    assert "--analytics-path" in result.stdout
+
+
+def test_store_does_not_burn_unselected_overflow_items_across_days(tmp_path: Path) -> None:
+    from info_radar.models import RadarItem
+
+    db_path = tmp_path / "radar.sqlite"
+    store = RadarStore(db_path)
+    store.initialize()
+
+    staged_item = RadarItem(
+        source_id="src-a",
+        source_name="Source A",
+        source_type="rss",
+        title="Staged item",
+        url="https://example.com/staged",
+        published_at="2026-11-25T08:00:00Z",
+        content_or_excerpt="Shown to LLM.",
+        direction_hints=("macro_ai",),
+    )
+    overflow_item = RadarItem(
+        source_id="src-b",
+        source_name="Source B",
+        source_type="rss",
+        title="Overflow item",
+        url="https://example.com/overflow",
+        published_at="2026-11-25T08:00:00Z",
+        content_or_excerpt="Ranked #11 and not shown.",
+        direction_hints=("macro_ai",),
+    )
+    store.save_items(
+        "2026-11-25",
+        [staged_item, overflow_item],
+        staged_keys={"url:https://example.com/staged"},
+    )
+
+    seen = store.get_item_identity_keys_before("2026-11-26", since_date="2026-11-11")
+    assert "url:https://example.com/staged" in seen
+    assert "url:https://example.com/overflow" not in seen
+
+
+def test_build_parser_reads_output_dir_lazily_from_env(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "custom-vault"
+    monkeypatch.setenv("INFO_RADAR_OUTPUT_DIR", str(target))
+
+    publish_args = build_parser().parse_args(["publish", "--final-file", str(tmp_path / "brief.md")])
+    assert publish_args.output_dir == target
+
+
+def test_cli_publish_supports_structured_json_ir_and_audit_sources(tmp_path: Path) -> None:
+    from info_radar.models import RadarItem, SourceRunRecord
+
+    db_path = tmp_path / "radar.sqlite"
+    store = RadarStore(db_path)
+    store.initialize()
+    store.save_items(
+        "2026-11-27",
+        [
+            RadarItem(
+                source_id="rss-inductive-automation",
+                source_name="Inductive Automation",
+                source_type="rss",
+                title="Deterministic Control Loop",
+                url="https://inductiveautomation.com/blog/loop",
+                published_at="2026-11-26",
+                content_or_excerpt="Industrial control architecture.",
+                direction_hints=("industrial_ai",),
+            )
+        ],
+    )
+    store.record_source_runs(
+        "2026-11-27",
+        [
+            SourceRunRecord(
+                source_id="rss-inductive-automation",
+                source_name="Inductive Automation",
+                source_type="rss",
+                status="ok",
+                http_status=200,
+                raw_count=5,
+                filtered_count=5,
+                staged_count=1,
+            )
+        ],
+    )
+
+    candidate_json = tmp_path / "2026-11-27-candidates.json"
+    candidate_json.write_text(
+        json.dumps(
+            {
+                "metadata": {"fetched": 5, "deduped": 5, "rendered": 1, "failures": 0, "active_sources": 1, "completed_active_sources": 1},
+                "directions": {
+                    "industrial_ai": [
+                        {
+                            "candidate_id": "industrial_ai-1",
+                            "source_id": "rss-inductive-automation",
+                            "title": "Deterministic Control Loop",
+                            "url": "https://inductiveautomation.com/blog/loop",
+                            "source_type": "rss",
+                            "published_at": "2026-11-26",
+                            "primary_direction": "industrial_ai",
+                            "ad_risk": "未见明显推广",
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    brief_json = tmp_path / "brief.json"
+    brief_json.write_text(
+        json.dumps(
+            {
+                "core_items": [
+                    {
+                        "number": 1,
+                        "title": "工业控制软件落地必须先收口确定性执行边界",
+                        "abstract": "最新工程实践表明，在流程工业控制软件中引入 AI 辅助时，模型只能输出可审计建议，不能绕过确定性联锁与现场人工确认；这套边界直接决定工程交付风险与回滚能力，适用于当前 FDE 与工业软件架构设计。",
+                        "deep_ids": ["D1"],
+                    }
+                ],
+                "deep_items": [
+                    {
+                        "id": "D1",
+                        "title": "工业控制软件应将 AI 建议与执行联锁分层隔离",
+                        "evidence_id": "E1",
+                        "core_argument": "该工程文章基于 Ignition SCADA 现场案例指出，AI 适合承担异常归因与参数建议，而最终写点必须经由确定性规则与人工确认放行，避免模型幻觉触发误动作。",
+                        "impact": "这对我们当前 FDE 与 DataHub 的单一写出口设计提供一手同行佐证，后续可直接将该分层检查表纳入运行期验收门禁。",
+                        "recommendation_reason": "给出可落地的 SCADA/AI 分层控制边界与复核动作。",
+                        "evidence_strength": "medium，一手工业软件工程实践，缺少多厂区定量故障率对照。",
+                        "risk": "厂商自身生态案例，需警惕对其他平台适配成本估计偏乐观。",
+                    }
+                ],
+                "evidence_items": [
+                    {
+                        "id": "E1",
+                        "candidate_id": "industrial_ai-1",
+                        "title": "SCADA 现场 AI 建议与确定性联锁分层实践",
+                        "source_category": "企业发布",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    output_dir = tmp_path / "obsidian"
+    web_output_dir = tmp_path / "published"
+    res = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "info_radar.cli",
+            "publish",
+            "--date",
+            "2026-11-27",
+            "--final-file",
+            str(brief_json),
+            "--candidate-json",
+            str(candidate_json),
+            "--output-dir",
+            str(output_dir),
+            "--web-output-dir",
+            str(web_output_dir),
+            "--db",
+            str(db_path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    published_json = json.loads((web_output_dir / "2026-11-27.json").read_text(encoding="utf-8"))
+    assert published_json["evidence_items"][0]["source_id"] == "rss-inductive-automation"
+    assert published_json["evidence_items"][0]["original_title"] == "Deterministic Control Loop"
+
+    audit = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "info_radar.cli",
+            "audit-sources",
+            "--days",
+            "30",
+            "--db",
+            str(db_path),
+            "--format",
+            "json",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert audit.returncode == 0, audit.stderr
+    audit_payload = json.loads(audit.stdout)
+    match = [row for row in audit_payload["sources"] if row["source_id"] == "rss-inductive-automation"]
+    assert match and match[0]["published_total"] == 1
+
+
+def test_cli_clip_writes_quick_inbox_entry(tmp_path: Path) -> None:
+    imports_dir = tmp_path / "imports"
+    res = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "info_radar.cli",
+            "clip",
+            "--url",
+            "https://mp.weixin.qq.com/s/test-123",
+            "--note",
+            "流程工业 APC 现场复盘：人工确认门禁不能省略。",
+            "--direction",
+            "industrial_ai",
+            "--imports-dir",
+            str(imports_dir),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert (imports_dir / "inbox.jsonl").exists()

@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from info_radar.directions import DIRECTIONS, WEB_DIRECTION_IDS
+
 
 @dataclass(frozen=True)
 class CoreItem:
@@ -45,6 +47,8 @@ class EvidenceItem:
     usage: str
     direction_label: str = ""
     direction_id: str = ""
+    original_title: str = ""
+    source_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,7 @@ class PublishedReport:
     core_items: list[CoreItem]
     deep_items: list[DeepItem]
     evidence_items: list[EvidenceItem]
+    data_cutoff: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -65,7 +70,9 @@ CORE_HEADING_RE = re.compile(r"^###\s+(\d+)\.\s+(.+)$", re.MULTILINE)
 DEEP_HEADING_RE = re.compile(r"^###\s+(D\d+)\.\s+(.+)$", re.MULTILINE)
 EVIDENCE_HEADING_RE = re.compile(r"^###\s+(E\d+)\.\s+(.+)$", re.MULTILINE)
 WIKI_LINK_RE = re.compile(r"\[\[#([^|\]]+)\|[^\]]+\]\]")
+MARKDOWN_ANCHOR_LINK_RE = re.compile(r"\[[^\]]+\]\(#((?:D|E)\d+)[^)]*\)")
 MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+DATA_CUTOFF_HEADER = "## 数据截止与发布校验"
 
 
 def parse_published_report(
@@ -77,7 +84,8 @@ def parse_published_report(
     title = _first_heading(markdown) or f"{report_date} 信息雷达晨报"
     core_section = _section(markdown, "## 核心阅读区", "## 深度阅读区")
     deep_section = _section(markdown, "## 深度阅读区", "## 证据区")
-    evidence_section = _section(markdown, "## 证据区", "")
+    evidence_section = _section(markdown, "## 证据区", DATA_CUTOFF_HEADER)
+    data_cutoff = _section(markdown, DATA_CUTOFF_HEADER, "").strip()
     evidence_items = _parse_evidence_items(evidence_section)
     deep_items = _attach_deep_directions(_parse_deep_items(deep_section), evidence_items)
     core_items = _attach_core_directions(_parse_core_items(core_section), deep_items)
@@ -97,6 +105,7 @@ def parse_published_report(
         core_items=core_items,
         deep_items=deep_items,
         evidence_items=evidence_items,
+        data_cutoff=data_cutoff,
     )
 
 
@@ -168,6 +177,8 @@ def _parse_evidence_items(section: str) -> list[EvidenceItem]:
         direction_label = bullets.get("方向标签", "") or bullets.get("方向", "")
         source_type = bullets.get("来源类型", "")
         source_label = _source_label(url, source_type, title)
+        original_title = bullets.get("原文标题", "")
+        source_id = bullets.get("来源ID", "") or bullets.get("来源id", "")
         items.append(
             EvidenceItem(
                 id=item_id,
@@ -181,6 +192,8 @@ def _parse_evidence_items(section: str) -> list[EvidenceItem]:
                 usage=bullets.get("用途", ""),
                 direction_label=direction_label,
                 direction_id=_direction_id(direction_label),
+                original_title=original_title,
+                source_id=source_id,
             )
         )
     return items
@@ -246,14 +259,18 @@ def _section(markdown: str, start_marker: str, end_marker: str) -> str:
 
 def _strip_inline_links(text: str) -> str:
     stripped = WIKI_LINK_RE.sub("", text)
+    stripped = MARKDOWN_ANCHOR_LINK_RE.sub("", stripped)
     stripped = MARKDOWN_LINK_RE.sub(r"\1", stripped)
     return " ".join(stripped.split())
 
 
 def _extract_ids(text: str, prefix: str) -> list[str]:
-    ids = []
+    ids: list[str] = []
     for target in WIKI_LINK_RE.findall(text):
         candidate = target.split(".", 1)[0].strip()
+        if candidate.startswith(prefix) and candidate not in ids:
+            ids.append(candidate)
+    for candidate in MARKDOWN_ANCHOR_LINK_RE.findall(text):
         if candidate.startswith(prefix) and candidate not in ids:
             ids.append(candidate)
     return ids
@@ -397,28 +414,26 @@ def _direction_id(label: str) -> str:
         return ""
     mappings = {
         "macroai": "macro",
-        "宏观ai前沿论点": "macro",
         "宏观a前沿论点": "macro",
         "temporal": "timeseries",
         "时序智能": "timeseries",
-        "时序模型时序算法时序认知时序应用前沿": "timeseries",
         "industrialai": "industrial",
         "工业软件ai": "industrial",
-        "工业控制软件ai结合前沿": "industrial",
         "aiagents": "agent",
         "aiagent生态": "agent",
-        "最佳使用aiagent的github库方法论认知讨论重要观点": "agent",
         "humandigitaltwin": "twin",
         "数字孪生": "twin",
-        "面向人类的数字孪生": "twin",
         "aiphilosophy": "philosophy",
-        "ai时代的泛哲学讨论": "philosophy",
         "泛哲学讨论": "philosophy",
         "dynamicalsystems": "dynamical_systems",
-        "数据驱动的动力系统重建与系统辨识": "dynamical_systems",
         "动力系统重建与系统辨识": "dynamical_systems",
         "动力系统重建": "dynamical_systems",
     }
+    for pipe_id, official_label in DIRECTIONS.items():
+        web_id = WEB_DIRECTION_IDS[pipe_id]
+        mappings[re.sub(r"[\s+＋、，,·/／\-—_]", "", official_label.lower())] = web_id
+        mappings[re.sub(r"[\s+＋、，,·/／\-—_]", "", pipe_id.lower())] = web_id
+        mappings[re.sub(r"[\s+＋、，,·/／\-—_]", "", web_id.lower())] = web_id
     return mappings.get(normalized, "")
 
 

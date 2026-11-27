@@ -241,3 +241,119 @@ def test_grouping_can_cap_source_concentration_within_direction() -> None:
     industrial_sources = [item.source_id for item in grouped["industrial_ai"]]
     assert industrial_sources.count("cisa-ics-advisories") == 4
     assert industrial_sources.count("seeq-blog") == 3
+
+
+def test_scoring_word_boundaries_avoid_substring_hijacking_and_reward_corroboration() -> None:
+    from dataclasses import replace
+
+    # "times", "imaging", "prevent", "self-attention", "emotional vulnerability" must NOT trigger false matches
+    essay = RadarItem(
+        source_id="aeon",
+        source_name="Aeon",
+        source_type="rss",
+        title="Emotional vulnerability in human-AI companionship",
+        url="https://aeon.co/essays/emotional-vulnerability",
+        published_at="2026-11-26T08:00:00Z",
+        content_or_excerpt="This philosophical essay discusses selfhood, agency, and emotional vulnerability in modern times.",
+        direction_hints=("ai_philosophy",),
+    )
+    scored_essay = score_item(essay, source_priority=74)
+    assert scored_essay.evidence_type == "观点/转述"
+    assert scored_essay.primary_direction == "ai_philosophy"
+
+    # Unconfirmed GitHub issue must score lower than primary blog of equal priority
+    issue = RadarItem(
+        source_id="github-openai-codex",
+        source_name="OpenAI Codex",
+        source_type="github",
+        title="Bug when running codex locally",
+        url="https://github.com/openai/codex/issues/1234",
+        published_at="2026-11-26T08:00:00Z",
+        content_or_excerpt="Agent fails on startup.",
+        direction_hints=("ai_agents",),
+        item_kind="issue",
+    )
+    blog = RadarItem(
+        source_id="rss-anthropic-engineering",
+        source_name="Anthropic Engineering",
+        source_type="rss",
+        title="Building reliable coding agent workflows",
+        url="https://example.com/agent-workflows",
+        published_at="2026-11-26T08:00:00Z",
+        content_or_excerpt="We introduce an official agent workflow benchmark and sandbox architecture.",
+        direction_hints=("ai_agents",),
+        item_kind="article",
+    )
+    assert score_item(blog, source_priority=85).score > score_item(issue, source_priority=85).score
+
+    # Multi-source corroboration must boost score, never penalize
+    single = score_item(replace(blog, corroborating_sources=("s1",), duplicate_count=1), source_priority=80)
+    corroborated = score_item(
+        replace(blog, corroborating_sources=("s1", "s2", "s3"), duplicate_count=3),
+        source_priority=80,
+    )
+    assert corroborated.score > single.score
+
+    # English promo/webinar detection
+    promo = make_item(
+        "Free webinar on AI",
+        "https://example.com/promo",
+        excerpt="Sponsored partner content: register now for our free webinar and book a demo.",
+    )
+    assert score_item(promo, source_priority=60).ad_risk == "明显推广"
+
+
+def test_dedupe_unifies_arxiv_and_openalex_doi_and_long_titles() -> None:
+    arxiv_item = RadarItem(
+        source_id="arxiv-dynamical",
+        source_name="arXiv",
+        source_type="arxiv",
+        title="Latent Dynamical System Reconstruction Under Partial Observations",
+        url="http://arxiv.org/abs/2611.25171v1",
+        published_at="2026-11-22T08:00:00Z",
+        content_or_excerpt="We reconstruct latent nonlinear dynamics from noisy partial measurements.",
+        direction_hints=("dynamical_systems",),
+    )
+    openalex_item = RadarItem(
+        source_id="openalex-dynamical",
+        source_name="OpenAlex",
+        source_type="openalex",
+        title="Latent Dynamical System Reconstruction Under Partial Observations",
+        url="https://doi.org/10.48550/arxiv.2611.25171",
+        published_at="2026-11-22",
+        content_or_excerpt="Short abstract.",
+        direction_hints=("temporal",),
+    )
+
+    deduped = dedupe_items([arxiv_item, openalex_item])
+
+    assert len(deduped) == 1
+    assert deduped[0].duplicate_count == 2
+    assert set(deduped[0].corroborating_sources) == {"arxiv-dynamical", "openalex-dynamical"}
+    assert set(deduped[0].direction_hints) == {"dynamical_systems", "temporal"}
+
+
+def test_grouping_routes_overflow_items_to_secondary_direction() -> None:
+    items = []
+    for idx in range(11):
+        items.append(
+            score_item(
+                RadarItem(
+                    source_id=f"src-{idx}",
+                    source_name=f"Src {idx}",
+                    source_type="rss",
+                    title=f"Frontier foundation model scaling {idx}",
+                    url=f"https://example.com/macro-{idx}",
+                    published_at="2026-11-26T08:00:00Z",
+                    content_or_excerpt="OpenAI frontier foundation model scaling capability analysis.",
+                    direction_hints=("macro_ai", "ai_philosophy") if idx == 10 else ("macro_ai",),
+                ),
+                source_priority=90 - idx,
+            )
+        )
+
+    grouped = group_ranked_items(items, per_direction_limit=10, per_source_limit=4)
+
+    assert len(grouped["macro_ai"]) == 10
+    assert len(grouped["ai_philosophy"]) == 1
+    assert grouped["ai_philosophy"][0].url == "https://example.com/macro-10"

@@ -142,3 +142,50 @@ STOIC 把 foundation model、图结构和 conformal prediction 结合，试图�
     assert deep.impact.startswith("这条来源的主要价值不是让我们立即接受它的结论")
     assert "非平稳、干预、不确定性和评价口径" in deep.impact
     assert deep.source_category == "学术论文"
+
+
+def test_parse_published_report_excludes_cutoff_footer_preserves_original_title_source_id_and_md_links() -> None:
+    markdown = """# 2026-11-27 信息雷达晨报
+
+## 核心阅读区
+
+### 1. 工业控制软件需要显式执行边界 [「link」](#D1)
+核心判断说明控制软件不能绕过人工确认。
+
+## 深度阅读区
+
+### D1. 工业控制执行边界分析 [「证据」](#E1)
+核心论点：系统给出具体控制回路校验边界。
+
+对我们的影响：FDE 需要保留人工审批。
+
+- 推荐理由：提供现场可验证机制。
+- 证据强度：high，一手工程报告。
+- 风险提示：未见明显风险。
+
+## 证据区
+
+### E1. 工业控制执行边界报告
+- 原文标题：Deterministic Control Boundaries in Industrial AI
+- 原文：[source](https://inductiveautomation.com/blog/control-boundaries)
+- 来源ID：rss-inductive-automation
+- 来源分类：企业发布
+- 来源类型：rss
+- 发布时间：2026-11-26
+- 方向：工业控制软件 + AI 结合前沿
+- 软文风险：未见明显推广
+
+## 数据截止与发布校验
+
+- 快照日期：2026-11-27
+- 方向：不能污染上一张证据卡
+"""
+    report = parse_published_report(markdown, report_date="2026-11-27")
+
+    assert report.core_items[0].deep_ids == ["D1"]
+    assert report.deep_items[0].evidence_id == "E1"
+    ev = report.evidence_items[0]
+    assert ev.original_title == "Deterministic Control Boundaries in Industrial AI"
+    assert ev.source_id == "rss-inductive-automation"
+    assert ev.direction_id == "industrial"
+    assert "快照日期：2026-11-27" in report.data_cutoff

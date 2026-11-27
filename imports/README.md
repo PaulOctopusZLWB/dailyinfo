@@ -1,8 +1,18 @@
-# 手工导入
+# 手工导入与快速剪藏
 
-`imports/` 用于 Bilibili、X、知识星球、微信公众号等 v0 不直接抓取或不应绕过权限的平台。
+`imports/` 用于 Bilibili、X、知识星球、微信公众号、工控群等不应绕过权限的受限平台。单条格式错误会被隔离记录为警告，不会中断整次 `run`。
 
-## JSONL
+## 快速剪藏（推荐）
+
+```bash
+uv run info-radar clip \
+  --url "https://mp.weixin.qq.com/s/..." \
+  --direction industrial_ai \
+  --title "某流程工业 APC + AI 现场复盘" \
+  --note "仅记录机制、数据口径与适用边界，不粘贴付费全文。"
+```
+
+## JSONL（`published_at`、`source_name`、`title` 缺省时自动补齐）
 
 每行一个材料：
 

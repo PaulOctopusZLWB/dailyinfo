@@ -1,35 +1,67 @@
 from pathlib import Path
 
 from info_radar.config import load_registry
+from info_radar.directions import DIRECTIONS
 
 
-def test_default_registry_loads_large_candidate_pool() -> None:
+CRYPTO_MARKERS = (
+    "coindesk",
+    "theblock",
+    "decrypt",
+    "cointelegraph",
+    "messari",
+    "thedefiant",
+    "a16zcrypto",
+    "bankless",
+    "go-ethereum",
+    "solidity",
+    "foundry",
+    "eips",
+    "zeroclaw",
+)
+
+
+def test_default_registry_satisfies_signal_and_hygiene_invariants() -> None:
     registry = load_registry(Path("config/source_registry.yml"))
+    enabled = registry.enabled_sources()
 
-    assert len(registry.sources) >= 240
-    assert registry.get("manual-bilibili").type == "bilibili"
-    assert registry.get("manual-x").type == "x"
-    assert registry.get("manual-zsxq").type == "zsxq"
-    assert registry.get("manual-youtube-transcripts").type == "manual"
-    assert registry.get("tnd-youtube-karpathy").type == "youtube"
-    assert registry.get("tnd-reddit-machinelearning").type == "reddit"
-    assert registry.get("rss-yage-deep-news").url == "https://yage.ai/share/feed.xml"
-    assert "100% AI 生成" in registry.get("rss-yage-deep-news").notes
-    assert registry.get("tnd-sama-twitter").type == "x"
-    assert registry.get("tnd-solidity-github").type == "github"
-    assert registry.get("tnd-solidity-github").priority < 45
-    assert "低可信" in registry.get("tnd-reddit-machinelearning").notes
-    assert "Crypto/市场源低可信" in registry.get("tnd-solidity-github").notes
-    assert "ai_philosophy" in registry.get("manual-restricted-cn").directions
-    assert registry.get("cisa-ics-advisories").type == "rss"
-    assert registry.get("seeq-blog").type == "rss"
-    assert "industrial_ai" in registry.get("manual-industrial-cn").directions
-    assert registry.get("openalex-time-series").type == "openalex"
-    assert registry.get("arxiv-dynamical-systems-reconstruction").directions == ("dynamical_systems",)
-    assert registry.get("openalex-dynamical-systems-reconstruction").include_title_any
-    assert registry.get("github-timesfm").github_include_issues is False
-    assert registry.get("atom-jmir-human-factors").include_any
-    assert registry.get("noema-magazine").enabled is True
-    assert "human_digital_twin" in registry.get("tnd-mem0-github").directions
+    assert len(enabled) >= 100
+    # No silent no-op paid X, unauthenticated 429 Reddit, broken YouTube RSS, or naive web_list enabled by default
+    assert not [s.id for s in enabled if s.type in {"x", "reddit", "youtube", "web_list"}]
+    # No crypto/Web3 feeds active in decision directions
+    assert not [
+        s.id for s in enabled if any(marker in s.id.lower() for marker in CRYPTO_MARKERS)
+    ]
+
+    # Every registered direction must have at least 8 active automated non-manual sources
+    for direction_id in DIRECTIONS:
+        active_auto = [
+            s for s in enabled if direction_id in s.directions and s.type not in {"manual", "bilibili", "zsxq"}
+        ]
+        assert len(active_auto) >= 8, f"direction {direction_id} has only {len(active_auto)} active auto sources"
+
+    # Chinese-named feeds must carry zh language_hint
+    for source in registry.sources:
+        if source.id in {"tnd-36kr-rss", "tnd-synced-rss", "tnd-qbitai-rss", "tnd-infoq-rss", "tnd-ifanr-rss", "tnd-sspai-rss", "rss-ruanyifeng"}:
+            assert source.language_hint == "zh", f"{source.id} has language_hint={source.language_hint}"
+
+    # Verify newly activated & added high-signal primary sources across starved directions
+    assert registry.get("siemens-blog").enabled is True
+    assert registry.get("siemens-blog").include_any
+    assert registry.get("palantir-blog").enabled is True
+    assert registry.get("databricks-blog").type == "rss"
+    assert registry.get("databricks-blog").enabled is True
+    assert registry.get("rss-inductive-automation").enabled is True
+    assert registry.get("rss-iiot-world").enabled is True
+    assert registry.get("openalex-industrial-control-ai").include_title_any
+    assert registry.get("arxiv-eess-sy-dynamics").enabled is True
+    assert registry.get("arxiv-math-ds-nlin-dynamics").enabled is True
+    assert registry.get("github-pysindy").github_include_issues is False
+    assert registry.get("rss-ink-and-switch").enabled is True
+    assert registry.get("aeon").enabled is True and registry.get("aeon").include_any
+    assert registry.get("psyche").enabled is True and registry.get("psyche").include_any
+    assert registry.get("openai-news").enabled is True
+    assert registry.get("tnd-openai-rss").enabled is False
+    assert registry.get("rss-anthropic-engineering").enabled is True
+    assert registry.get("seeq-blog").enabled is False
     assert registry.get("tnd-hn-rss").enabled is False
-    assert registry.enabled_sources()

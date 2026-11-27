@@ -1,6 +1,5 @@
 import re
 from collections import Counter
-from dataclasses import dataclass
 
 from info_radar.directions import DIRECTIONS
 
@@ -54,15 +53,16 @@ CORE_ENTRY_BLOCK_RE = re.compile(
     r"^(###\s+(\d+)\.\s+[^\n]+)(.*?)(?=^###\s+\d+\.|\Z)",
     re.MULTILINE | re.DOTALL,
 )
-DEEP_ENTRY_HEADING_RE = re.compile(r"^###\s+D\d+\.\s+.+$", re.MULTILINE)
+DEEP_ENTRY_HEADING_RE = re.compile(r"^###\s+(D\d+)\.\s+.+$", re.MULTILINE)
 DEEP_ENTRY_BLOCK_RE = re.compile(
     r"^(###\s+D\d+\.\s+[^\n]+)(.*?)(?=^###\s+D\d+\.|\Z)",
     re.MULTILINE | re.DOTALL,
 )
-EVIDENCE_ENTRY_HEADING_RE = re.compile(r"^###\s+E\d+\.\s+.+$", re.MULTILINE)
+EVIDENCE_ENTRY_HEADING_RE = re.compile(r"^###\s+(E\d+)\.\s+.+$", re.MULTILINE)
 CLICKABLE_LINK_RE = re.compile(r"(\[「link」\]\([^)]+\)|\[\[[^\]]+\|「link」\]\])")
 CORE_TO_DEEP_LINK_RE = re.compile(r"(\[「link」\]\(#D\d+[^)]*\)|\[\[#D\d+[^\]]*\|「link」\]\])")
 DEEP_LINK_ID_RE = re.compile(r"(\[\[[^\]]*#(D\d+)[^\]]*\]\]|\[[^\]]+\]\(#(D\d+)[^)]*\))")
+EVIDENCE_LINK_ID_RE = re.compile(r"(\[\[[^\]]*#(E\d+)[^\]]*\]\]|\[[^\]]+\]\(#(E\d+)[^)]*\))")
 DEEP_TO_EVIDENCE_LINK_RE = re.compile(r"(\[「证据」\]\(#E\d+[^)]*\)|\[\[#E\d+[^\]]*\|「证据」\]\])")
 
 
@@ -108,11 +108,11 @@ def validate_processed_morning_brief(markdown: str) -> None:
         raise PublishValidationError("核心阅读区条目必须链接到深度阅读区 D 卡")
     _validate_core_deep_link_fanout(core)
 
-    deep_headings = DEEP_ENTRY_HEADING_RE.findall(deep)
-    if not deep_headings:
+    deep_heading_lines = [match.group(0) for match in DEEP_ENTRY_HEADING_RE.finditer(deep)]
+    if not deep_heading_lines:
         raise PublishValidationError("深度阅读区缺少 D 编号条目")
     deep_headings_without_evidence_link = [
-        heading for heading in deep_headings if not DEEP_TO_EVIDENCE_LINK_RE.search(heading)
+        heading for heading in deep_heading_lines if not DEEP_TO_EVIDENCE_LINK_RE.search(heading)
     ]
     if deep_headings_without_evidence_link:
         raise PublishValidationError("深度阅读区条目缺少可点击「证据」链接")
@@ -122,6 +122,7 @@ def validate_processed_morning_brief(markdown: str) -> None:
     _validate_core_blocks(core)
     _validate_deep_blocks(deep)
     _validate_evidence_blocks(evidence)
+    _validate_referential_integrity(core, deep, evidence)
     _validate_no_raw_source_dump(core, deep)
     _validate_no_repeated_boilerplate(core, deep)
     _validate_data_section(markdown)
@@ -130,11 +131,11 @@ def validate_processed_morning_brief(markdown: str) -> None:
 def _validate_localized_headings(core: str, deep: str, evidence: str) -> None:
     headings = (
         [("核心阅读区", heading) for heading in CORE_ENTRY_HEADING_RE.findall(core)]
-        + [("深度阅读区", heading) for heading in DEEP_ENTRY_HEADING_RE.findall(deep)]
-        + [("证据区", heading) for heading in EVIDENCE_ENTRY_HEADING_RE.findall(evidence)]
+        + [("深度阅读区", match.group(0)) for match in DEEP_ENTRY_HEADING_RE.finditer(deep)]
+        + [("证据区", match.group(0)) for match in EVIDENCE_ENTRY_HEADING_RE.finditer(evidence)]
     )
     for section, heading in headings:
-        visible = heading.split("[[#", 1)[0]
+        visible = re.split(r"\[\[#|\[「", heading, maxsplit=1)[0]
         visible = re.sub(r"^###\s+(?:D|E)?\d+\.\s+", "", visible).strip()
         chinese = len(re.findall(r"[\u4e00-\u9fff]", visible))
         latin = len(re.findall(r"[A-Za-z]", visible))
@@ -156,7 +157,7 @@ def _validate_core_blocks(core: str) -> None:
     blocks = CORE_ENTRY_BLOCK_RE.findall(core)
     if not blocks:
         raise PublishValidationError("核心阅读区缺少编号条目")
-    for heading, number, body in blocks:
+    for _, number, body in blocks:
         chinese = len(re.findall(r"[\u4e00-\u9fff]", body))
         if chinese < 45:
             raise PublishValidationError(f"核心阅读区第 {number} 条中文论述不足")
@@ -183,7 +184,7 @@ def _validate_evidence_blocks(evidence: str) -> None:
         raise PublishValidationError("证据区缺少 E 编号条目")
     allowed_directions = set(DIRECTIONS.values())
     for index, match in enumerate(matches):
-        evidence_id = re.search(r"E\d+", match.group(0)).group(0)
+        evidence_id = match.group(1)
         end = matches[index + 1].start() if index + 1 < len(matches) else len(evidence)
         body = evidence[match.end() : end]
         missing = [field for field in REQUIRED_EVIDENCE_FIELDS if field not in body]
@@ -193,6 +194,39 @@ def _validate_evidence_blocks(evidence: str) -> None:
         direction = direction_match.group(1).strip() if direction_match else ""
         if direction not in allowed_directions:
             raise PublishValidationError(f"证据区 {evidence_id} 使用了未注册方向：{direction}")
+
+
+def _validate_referential_integrity(core: str, deep: str, evidence: str) -> None:
+    deep_ids_list = [match.group(1) for match in DEEP_ENTRY_HEADING_RE.finditer(deep)]
+    dup_deep = [item_id for item_id, cnt in Counter(deep_ids_list).items() if cnt > 1]
+    if dup_deep:
+        raise PublishValidationError(f"深度阅读区存在重复编号：{', '.join(sorted(dup_deep))}")
+
+    evidence_ids_list = [match.group(1) for match in EVIDENCE_ENTRY_HEADING_RE.finditer(evidence)]
+    dup_ev = [item_id for item_id, cnt in Counter(evidence_ids_list).items() if cnt > 1]
+    if dup_ev:
+        raise PublishValidationError(f"证据区存在重复编号：{', '.join(sorted(dup_ev))}")
+
+    deep_id_set = set(deep_ids_list)
+    evidence_id_set = set(evidence_ids_list)
+
+    for heading, number, body in CORE_ENTRY_BLOCK_RE.findall(core):
+        referenced_deep = _unique_link_ids(f"{heading}\n{body}", DEEP_LINK_ID_RE)
+        dangling = [did for did in referenced_deep if did not in deep_id_set]
+        if dangling:
+            raise PublishValidationError(
+                f"核心阅读区第 {number} 条指向不存在的深读卡：{', '.join(dangling)}"
+            )
+
+    for heading, body in DEEP_ENTRY_BLOCK_RE.findall(deep):
+        deep_id_match = re.search(r"###\s+(D\d+)\.", heading)
+        deep_id = deep_id_match.group(1) if deep_id_match else "未知"
+        referenced_ev = _unique_link_ids(f"{heading}\n{body}", EVIDENCE_LINK_ID_RE)
+        dangling = [eid for eid in referenced_ev if eid not in evidence_id_set]
+        if dangling:
+            raise PublishValidationError(
+                f"深度阅读区 {deep_id} 指向不存在的证据卡：{', '.join(dangling)}"
+            )
 
 
 def _validate_no_raw_source_dump(core: str, deep: str) -> None:
@@ -244,7 +278,7 @@ def _section(markdown: str, start_marker: str, end_marker: str) -> str:
 
 def _validate_core_deep_link_fanout(core: str) -> None:
     for heading, number, body in CORE_ENTRY_BLOCK_RE.findall(core):
-        deep_ids = _unique_deep_link_ids(f"{heading}\n{body}")
+        deep_ids = _unique_link_ids(f"{heading}\n{body}", DEEP_LINK_ID_RE)
         if len(deep_ids) > MAX_CORE_DEEP_LINKS:
             raise PublishValidationError(
                 f"核心阅读区单条判断最多显性关联 {MAX_CORE_DEEP_LINKS} 个深读证据："
@@ -252,10 +286,10 @@ def _validate_core_deep_link_fanout(core: str) -> None:
             )
 
 
-def _unique_deep_link_ids(text: str) -> list[str]:
-    deep_ids: list[str] = []
-    for match in DEEP_LINK_ID_RE.finditer(text):
-        deep_id = match.group(2) or match.group(3)
-        if deep_id and deep_id not in deep_ids:
-            deep_ids.append(deep_id)
-    return deep_ids
+def _unique_link_ids(text: str, pattern: re.Pattern) -> list[str]:
+    ids: list[str] = []
+    for match in pattern.finditer(text):
+        item_id = match.group(2) or match.group(3)
+        if item_id and item_id not in ids:
+            ids.append(item_id)
+    return ids

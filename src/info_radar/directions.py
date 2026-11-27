@@ -22,3 +22,15 @@ DIRECTION_PREFIX = {
     "ai_philosophy": "方向六",
     "dynamical_systems": "方向七",
 }
+
+WEB_DIRECTION_IDS = {
+    "macro_ai": "macro",
+    "temporal": "timeseries",
+    "industrial_ai": "industrial",
+    "ai_agents": "agent",
+    "human_digital_twin": "twin",
+    "ai_philosophy": "philosophy",
+    "dynamical_systems": "dynamical_systems",
+}
+
+WEB_TO_PIPELINE_DIRECTION_IDS = {web_id: pipe_id for pipe_id, web_id in WEB_DIRECTION_IDS.items()}

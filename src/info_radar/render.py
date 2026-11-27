@@ -2,11 +2,16 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Optional
 from zoneinfo import ZoneInfo
 
+from info_radar.dedupe import item_identity_key
 from info_radar.directions import DIRECTION_PREFIX, DIRECTIONS
+from info_radar.scoring import clean_text
 
+
+CANDIDATE_MD_EXCERPT_LIMIT = 1000
+CANDIDATE_JSON_EXCERPT_LIMIT = 2400
 
 PROCESSING_PROTOCOL = {
     "version": "deep_reading_v2",
@@ -99,6 +104,7 @@ def _obsidian_report(markdown: str, report_date: str, published_at: str) -> str:
         if closing < 0:
             raise ValueError("Processed report has an unterminated YAML frontmatter block.")
         header = text[: closing + 5]
+        body = text[closing + 5 :]
         required = (
             'type: "information-radar"',
             'status: "reference"',
@@ -109,7 +115,7 @@ def _obsidian_report(markdown: str, report_date: str, published_at: str) -> str:
         missing = [field for field in required if field not in header]
         if missing:
             raise ValueError(f"Processed report frontmatter is not vault-compliant; missing: {', '.join(missing)}")
-        return _insert_snapshot_callout(text, published_at)
+        return header + _insert_snapshot_callout(body, published_at)
 
     description = _radar_description(text, report_date)
     updated = published_at[:10]
@@ -156,17 +162,17 @@ def _radar_description(markdown: str, report_date: str) -> str:
 
 def _insert_snapshot_callout(markdown: str, published_at: str) -> str:
     if "> 数据截止与发布校验：" in markdown:
-        return markdown
+        return markdown.rstrip() + "\n"
+    callout = (
+        f"> 数据截止与发布校验：{published_at}（Asia/Shanghai）。"
+        "本文为 episodic 快照，后续状态复用前须重新核验。"
+    )
     lines = markdown.splitlines()
     for index, line in enumerate(lines):
         if line.startswith("# "):
-            callout = (
-                f"> 数据截止与发布校验：{published_at}（Asia/Shanghai）。"
-                "本文为 episodic 快照，后续状态复用前须重新核验。"
-            )
-            lines[index + 1:index + 1] = ["", callout]
+            lines[index + 1 : index + 1] = ["", callout]
             return "\n".join(lines).rstrip() + "\n"
-    return markdown.rstrip() + "\n"
+    return f"{callout}\n\n{markdown.lstrip()}".rstrip() + "\n"
 
 
 def render_candidate_packet_markdown(report_date, grouped_items, summaries, failures, run_metadata):
@@ -184,7 +190,7 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "- 不要把 8-10 个来源硬合并成一个大判断；如果同方向有多条不同机制链，应拆成多条核心判断。",
         "- 深度阅读区是一源一卡：只写高价值源自己的核心提炼，不做多源总结，不复述原文。",
         "- 每张深度阅读卡必须分成 `核心论点：...` 和 `对我们的影响：...` 两节；前者只写来源自身主张，后者写对 FDE/工业预测/信息雷达/个人上下文等内部决策的影响。",
-        "- 证据区只做回溯：保留 URL、来源类型、发布时间、软文风险、重复/聚类信息和相关候选。",
+        "- 证据区只做回溯：保留 URL、来源ID、来源类型、发布时间、方向、软文风险和重复/聚类信息。",
         "- 证据区必须写读者友好的来源分类，例如 `学术论文`、`播客/访谈`、`个人观点`、`企业发布`、`开源项目`、`安全公告`、`新闻/政策`。",
         "- 链接契约：核心阅读区只能链接到深度阅读区 D 卡；深度阅读区 D 卡必须链接到证据区 E 卡；证据区 E 卡再保留原始 URL。",
         "- 每条核心判断最多显性关联 3 个深度阅读 D 卡；超过 3 个时必须拆成多个核心判断。",
@@ -243,9 +249,11 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "### E1. 原始证据标题",
         "- 原文标题：Original source title",
         "- 原文：[source](https://example.com)",
+        "- 来源ID：source-id-from-candidate",
         "- 来源分类：学术论文|播客/访谈|个人观点|企业发布|开源项目|安全公告|新闻/政策|其他",
         "- 来源类型：...",
         "- 发布时间：...",
+        "- 方向：必须逐字使用七个正式方向名称之一",
         "- 软文风险：...",
         "```",
         "",
@@ -266,15 +274,19 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
             lines.extend(["_无候选。_", ""])
             continue
         for index, item in enumerate(items, start=1):
+            corroborating = getattr(item, "corroborating_sources", ()) or ()
+            corroboration_note = (
+                f"，跨源印证 {len(corroborating)} 源" if len(corroborating) > 1 else ""
+            )
             lines.extend(
                 [
-                    f"### {index}. {item.title}",
+                    f"### {index}. {clean_text(item.title)}",
+                    f"- 候选ID：{direction_id}-{index}",
                     f"- URL：{item.url}",
-                    f"- 初步核心论述：{item.core_argument}",
-                    f"- 初步推荐理由：{item.recommendation_reason}",
+                    f"- 来源ID：{item.source_id}",
+                    f"- 证据来源：{item.source_name}（{item.source_type}，{item.evidence_type}，发布时间：{item.published_at or '未知'}，重复 {item.duplicate_count} 条{corroboration_note}）",
                     f"- 软文/广告风险：{item.ad_risk}",
-                    f"- 证据来源：{item.source_name}（{item.source_type}，{item.evidence_type}，发布时间：{item.published_at or '未知'}，重复 {item.duplicate_count} 条）",
-                    f"- 原始摘录：{_compact_excerpt(item.content_or_excerpt)}",
+                    f"- 清洗摘要：{_compact_excerpt(item.content_or_excerpt, CANDIDATE_MD_EXCERPT_LIMIT)}",
                     "",
                 ]
             )
@@ -297,7 +309,10 @@ def render_candidate_packet_payload(report_date, grouped_items, summaries, failu
         "metadata": run_metadata,
         "processing_protocol": PROCESSING_PROTOCOL,
         "directions": {
-            direction_id: [_item_payload(item) for item in grouped_items.get(direction_id, [])]
+            direction_id: [
+                _item_payload(item, candidate_id=f"{direction_id}-{index}")
+                for index, item in enumerate(grouped_items.get(direction_id, []), start=1)
+            ]
             for direction_id in DIRECTIONS
         },
         "summaries": {
@@ -313,6 +328,122 @@ def render_candidate_packet_payload(report_date, grouped_items, summaries, failu
             for failure in failures
         ],
     }
+
+
+def render_structured_brief_to_markdown(
+    brief: Mapping[str, Any],
+    *,
+    report_date: str,
+    candidate_payload: Optional[Mapping[str, Any]] = None,
+) -> str:
+    """Deterministic JSON IR -> Obsidian Markdown renderer with lossless source_id & link integrity."""
+    candidates_by_id: dict[str, Mapping[str, Any]] = {}
+    if isinstance(candidate_payload, Mapping):
+        for items in (candidate_payload.get("directions") or {}).values():
+            if not isinstance(items, list):
+                continue
+            for row in items:
+                if isinstance(row, Mapping) and row.get("candidate_id"):
+                    candidates_by_id[str(row["candidate_id"])] = row
+
+    title = str(brief.get("title") or f"{report_date} 信息雷达晨报").strip()
+    evidence_rows = list(brief.get("evidence_items") or [])
+    deep_rows = list(brief.get("deep_items") or [])
+    core_rows = list(brief.get("core_items") or [])
+
+    evidence_title_by_id: dict[str, str] = {}
+    for idx, row in enumerate(evidence_rows, start=1):
+        ev_id = str(row.get("id") or f"E{idx}").strip()
+        evidence_title_by_id[ev_id] = str(row.get("title") or "").strip()
+
+    deep_title_by_id: dict[str, str] = {}
+    for idx, row in enumerate(deep_rows, start=1):
+        deep_id = str(row.get("id") or f"D{idx}").strip()
+        deep_title_by_id[deep_id] = str(row.get("title") or "").strip()
+
+    lines = [f"# {title}", "", "## 核心阅读区", ""]
+    for idx, row in enumerate(core_rows, start=1):
+        number = int(row.get("number") or idx)
+        core_title = str(row.get("title") or "").strip()
+        deep_ids = [str(did).strip() for did in (row.get("deep_ids") or []) if str(did).strip()]
+        primary_deep = deep_ids[0] if deep_ids else ""
+        primary_deep_title = deep_title_by_id.get(primary_deep, "")
+        link = f" [[#{primary_deep}. {primary_deep_title}|「link」]]" if primary_deep else ""
+        lines.append(f"### {number}. {core_title}{link}")
+        abstract = str(row.get("abstract") or "").strip()
+        if abstract:
+            lines.append(abstract)
+        rec = str(row.get("recommendation_reason") or "").strip()
+        if rec:
+            lines.append("")
+            lines.append(f"推荐理由：{rec}")
+        if deep_ids:
+            entries = " · ".join(
+                f"[[#{did}. {deep_title_by_id.get(did, '')}|{did}]]" for did in deep_ids
+            )
+            lines.append("")
+            lines.append(f"深读入口：{entries}")
+        lines.append("")
+
+    lines.extend(["## 深度阅读区", ""])
+    for idx, row in enumerate(deep_rows, start=1):
+        deep_id = str(row.get("id") or f"D{idx}").strip()
+        deep_title = str(row.get("title") or "").strip()
+        ev_id = str(row.get("evidence_id") or "").strip()
+        ev_title = evidence_title_by_id.get(ev_id, "")
+        link = f" [[#{ev_id}. {ev_title}|「证据」]]" if ev_id else ""
+        lines.append(f"### {deep_id}. {deep_title}{link}")
+        lines.append(f"核心论点：{str(row.get('core_argument') or '').strip()}")
+        lines.append("")
+        lines.append(f"对我们的影响：{str(row.get('impact') or '').strip()}")
+        lines.append("")
+        lines.append(f"- 推荐理由：{str(row.get('recommendation_reason') or '').strip()}")
+        lines.append(f"- 证据强度：{str(row.get('evidence_strength') or '').strip()}")
+        lines.append(f"- 风险提示：{str(row.get('risk') or '未见明显风险').strip()}")
+        lines.append("")
+
+    lines.extend(["## 证据区", ""])
+    for idx, row in enumerate(evidence_rows, start=1):
+        ev_id = str(row.get("id") or f"E{idx}").strip()
+        cand = candidates_by_id.get(str(row.get("candidate_id") or ""), {})
+        ev_title = str(row.get("title") or "").strip()
+        original_title = str(row.get("original_title") or cand.get("title") or "").strip()
+        url = str(row.get("url") or cand.get("url") or "").strip()
+        source_id = str(row.get("source_id") or cand.get("source_id") or "").strip()
+        source_category = str(row.get("source_category") or "").strip()
+        source_type = str(row.get("source_type") or cand.get("source_type") or "").strip()
+        published_at = str(row.get("published_at") or cand.get("published_at") or "未知").strip()
+        raw_dir = str(row.get("direction") or row.get("direction_label") or cand.get("primary_direction") or "").strip()
+        direction_label = DIRECTIONS.get(raw_dir, raw_dir)
+        ad_risk = str(row.get("ad_risk") or cand.get("ad_risk") or "未见明显推广").strip()
+        usage = str(row.get("usage") or "").strip()
+
+        lines.append(f"### {ev_id}. {ev_title}")
+        lines.append(f"- 原文标题：{original_title}")
+        lines.append(f"- 原文：[source]({url})")
+        if source_id:
+            lines.append(f"- 来源ID：{source_id}")
+        lines.append(f"- 来源分类：{source_category}")
+        lines.append(f"- 来源类型：{source_type}")
+        lines.append(f"- 发布时间：{published_at}")
+        lines.append(f"- 方向：{direction_label}")
+        lines.append(f"- 软文风险：{ad_risk}")
+        if usage:
+            lines.append(f"- 用途：{usage}")
+        lines.append("")
+
+    lines.extend(["## 数据截止与发布校验", ""])
+    cutoff_notes = brief.get("cutoff_notes") or [
+        f"本文是 {report_date} 生成的 episodic 信息快照，由结构化 JSON IR 确定性渲染生成。"
+    ]
+    if isinstance(cutoff_notes, str):
+        cutoff_notes = [cutoff_notes]
+    for note in cutoff_notes:
+        text = str(note).strip()
+        if text:
+            lines.append(text if text.startswith("- ") else f"- {text}")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def write_candidate_packet(staging_dir, report_date, markdown, payload):
@@ -343,12 +474,17 @@ def _freshness_lines(run_metadata: Mapping) -> list[str]:
     ]
 
 
-def _item_payload(item):
+def _item_payload(item, candidate_id: str = ""):
+    cleaned_excerpt = _compact_excerpt(item.content_or_excerpt, CANDIDATE_JSON_EXCERPT_LIMIT)
     return {
-        "title": item.title,
+        "candidate_id": candidate_id,
+        "source_id": item.source_id,
+        "canonical_key": item_identity_key(item),
+        "title": clean_text(item.title),
         "url": item.url,
         "source_name": item.source_name,
         "source_type": item.source_type,
+        "item_kind": getattr(item, "item_kind", ""),
         "published_at": item.published_at,
         "primary_direction": item.primary_direction,
         "score": item.score,
@@ -357,7 +493,8 @@ def _item_payload(item):
         "core_argument": item.core_argument,
         "recommendation_reason": item.recommendation_reason,
         "duplicate_count": item.duplicate_count,
-        "excerpt": item.content_or_excerpt,
+        "corroborating_sources": list(getattr(item, "corroborating_sources", ()) or ()),
+        "excerpt": cleaned_excerpt,
     }
 
 
@@ -371,8 +508,8 @@ def _direction_labels(item) -> str:
     return "；".join(labels) if labels else "未分类"
 
 
-def _compact_excerpt(excerpt: str) -> str:
-    normalized = " ".join((excerpt or "").split())
-    if len(normalized) > 180:
-        return normalized[:177] + "..."
+def _compact_excerpt(excerpt: str, limit: int = CANDIDATE_MD_EXCERPT_LIMIT) -> str:
+    normalized = clean_text(excerpt)
+    if len(normalized) > limit:
+        return normalized[: limit - 3].rstrip() + "..."
     return normalized or "无摘录"

@@ -134,3 +134,13 @@ def test_publish_rejects_free_direction_headers(direction_header: str) -> None:
     markdown = _valid_report().replace("## 核心阅读区\n\n", f"## 核心阅读区\n\n{direction_header}")
     with pytest.raises(PublishValidationError, match="自由方向分组标题"):
         validate_processed_morning_brief(markdown)
+
+
+def test_publish_rejects_dangling_deep_and_evidence_references() -> None:
+    dangling_deep = _valid_report().replace("[[#D1. 运行终态必须进入控制流|「link」]]", "[[#D99. 不存在|「link」]]")
+    with pytest.raises(PublishValidationError, match="指向不存在的深读卡"):
+        validate_processed_morning_brief(dangling_deep)
+
+    dangling_ev = _valid_report().replace("[[#E1. 失败终态不能折叠为空响应|「证据」]]", "[[#E99. 不存在|「证据」]]")
+    with pytest.raises(PublishValidationError, match="指向不存在的证据卡"):
+        validate_processed_morning_brief(dangling_ev)

@@ -1,161 +1,115 @@
 import html
 import re
+from typing import Dict, Tuple
 
 from info_radar.directions import DIRECTIONS
+from info_radar.fetchers import _term_matches
 from info_radar.models import ScoredItem
 
 
-DIRECTION_KEYWORDS = {
-    "macro_ai": [
-        "frontier",
-        "foundation model",
-        "agi",
-        "openai",
-        "anthropic",
-        "deepmind",
-        "scaling",
-        "capability",
-        "ai thesis",
-        "模型能力",
-        "前沿",
-        "范式",
-        "大模型",
-        "产业判断",
-    ],
-    "temporal": [
-        "time-series",
-        "time series",
-        "temporal",
-        "forecast",
-        "forecasting",
-        "sequence",
-        "event",
-        "时序",
-        "预测",
-        "时间序列",
-        "事件",
-        "动态系统",
-    ],
-    "industrial_ai": [
-        "industrial",
-        "control",
-        "scada",
-        "dcs",
-        "mes",
-        "apc",
-        "factory",
-        "manufacturing",
-        "opc ua",
-        "edge ai",
-        "edge computing",
-        "digital twin",
-        "industry 4.0",
-        "process engineering",
-        "工业",
-        "工控",
-        "控制软件",
-        "流程工业",
-        "工艺",
-    ],
-    "ai_agents": [
-        "agent",
-        "agents",
-        "workflow",
-        "github",
-        "repo",
-        "benchmark",
-        "tool calling",
-        "codex",
-        "claude code",
-        "方法论",
-        "开源库",
-        "工作流",
-    ],
-    "human_digital_twin": [
-        "digital twin",
-        "personal context",
-        "memory",
-        "life os",
-        "human model",
-        "companion",
-        "数字孪生",
-        "个人上下文",
-        "记忆",
-        "人格",
-        "人类模型",
-    ],
-    "ai_philosophy": [
-        "philosophy",
-        "philosophical",
-        "human-ai interaction",
-        "human ai interaction",
-        "human-machine interaction",
-        "agency",
-        "selfhood",
-        "personhood",
-        "meaning",
-        "ethics",
-        "values",
-        "consciousness",
-        "anthropomorphism",
-        "phenomenology",
-        "identity",
-        "attention",
-        "emotional boundary",
-        "ai companion",
-        "哲学",
-        "朴素哲学",
-        "人机互动",
-        "人机关系",
-        "主体性",
-        "能动性",
-        "意义",
-        "价值观",
-        "伦理",
-        "意识",
-        "现象学",
-        "拟人",
-        "身份",
-        "自我",
-        "注意力",
-        "情感边界",
-        "陪伴",
-    ],
-    "dynamical_systems": [
-        "dynamical system reconstruction",
-        "dynamical systems reconstruction",
-        "system identification",
-        "state space reconstruction",
-        "state-space reconstruction",
-        "latent dynamics",
-        "latent dynamical",
-        "hidden state inference",
-        "partial observations",
-        "partially observed",
-        "stochastic dynamics",
-        "nonlinear dynamics",
-        "chaotic dynamics",
-        "attractor reconstruction",
-        "attractor geometry",
-        "koopman operator",
-        "neural ode",
-        "neural sde",
-        "sindy",
-        "reservoir computing",
-        "动力系统重建",
-        "动力学重建",
-        "系统辨识",
-        "状态空间重建",
-        "隐状态推断",
-        "部分观测",
-        "随机动力学",
-        "非线性动力学",
-        "混沌动力学",
-        "吸引子重建",
-    ],
+# Concept-grouped direction keywords: each concept tuple matches at most once per item.
+DIRECTION_CONCEPTS: Dict[str, Tuple[Tuple[str, ...], ...]] = {
+    "macro_ai": (
+        ("frontier model", "frontier ai", "前沿"),
+        ("foundation model", "大模型"),
+        ("agi", "artificial general intelligence"),
+        ("openai",),
+        ("anthropic",),
+        ("deepmind",),
+        ("scaling law", "scaling"),
+        ("model capability", "capability", "模型能力"),
+        ("ai thesis", "范式", "产业判断"),
+        ("ai governance", "ai policy", "ai safety"),
+    ),
+    "temporal": (
+        ("time-series", "time series", "时间序列", "时序"),
+        ("temporal", "temporal reasoning"),
+        ("forecasting", "forecast", "预测"),
+        ("time-series foundation", "tsfm", "timesfm", "chronos", "moirai"),
+        ("multivariate time series", "irregular time series", "event sequence"),
+        ("anomaly detection", "时序异常"),
+    ),
+    "industrial_ai": (
+        ("industrial ai", "industrial", "工业"),
+        ("industrial control", "process control", "工控", "控制软件"),
+        ("scada", "hmi"),
+        ("dcs", "distributed control system"),
+        ("manufacturing execution", "mes system"),
+        ("apc", "advanced process control", "model predictive control"),
+        ("smart manufacturing", "manufacturing", "factory"),
+        ("opc ua", "opc-ua"),
+        ("edge ai", "edge computing"),
+        ("industry 4.0", "iiot"),
+        ("process engineering", "process industry", "流程工业", "工艺"),
+        ("plc", "ics", "ot security"),
+        ("digital twin factory", "industrial digital twin", "plant optimization"),
+    ),
+    "ai_agents": (
+        ("agent", "agents", "agentic"),
+        ("workflow", "agent workflow", "工作流"),
+        ("tool calling", "function calling", "mcp", "model context protocol"),
+        ("codex", "claude code", "coding agent"),
+        ("multi-agent", "agent orchestration"),
+        ("benchmark", "agent evaluation", "evals"),
+        ("sandbox", "execution trace"),
+        ("open source repo", "code repository", "开源库"),
+        ("方法论",),
+    ),
+    "human_digital_twin": (
+        ("human digital twin", "personal digital twin", "cognitive digital twin", "数字孪生"),
+        ("personal context", "个人上下文"),
+        ("life os", "personal knowledge"),
+        ("human model", "user modeling", "人类模型"),
+        ("companion ai", "ai companion", "陪伴"),
+        ("self-tracking", "quantified self", "personal data"),
+        ("agent memory", "personal memory", "long-term memory", "episodic memory", "记忆"),
+        ("人格", "second brain", "local-first"),
+    ),
+    "ai_philosophy": (
+        ("philosophy", "philosophical", "哲学", "朴素哲学"),
+        ("human-ai interaction", "human ai interaction", "human-machine interaction", "人机互动", "人机关系"),
+        ("agency", "能动性", "主体性"),
+        ("selfhood", "personhood", "自我"),
+        ("meaning", "意义"),
+        ("ethics", "ai ethics", "伦理"),
+        ("moral values", "human values", "ai alignment", "价值观"),
+        ("consciousness", "machine consciousness", "意识"),
+        ("anthropomorphism", "拟人"),
+        ("phenomenology", "现象学"),
+        ("emotional boundary", "情感边界"),
+        ("attention economy", "human attention", "注意力"),
+    ),
+    "dynamical_systems": (
+        ("dynamical system reconstruction", "dynamical systems reconstruction", "动力系统重建", "动力学重建"),
+        ("system identification", "系统辨识"),
+        ("state space reconstruction", "state-space reconstruction", "状态空间重建"),
+        ("latent dynamics", "latent dynamical"),
+        ("hidden state inference", "隐状态推断"),
+        ("partial observations", "partially observed", "部分观测"),
+        ("stochastic dynamics", "随机动力学"),
+        ("nonlinear dynamics", "非线性动力学"),
+        ("chaotic dynamics", "混沌动力学"),
+        ("attractor reconstruction", "attractor geometry", "吸引子重建"),
+        ("koopman", "koopman operator"),
+        ("neural ode", "neural sde"),
+        ("sindy", "sparse identification", "governing equations", "equation discovery"),
+        ("reservoir computing",),
+    ),
 }
 
+# Flattened export kept for backward compatibility with callers inspecting DIRECTION_KEYWORDS.
+DIRECTION_KEYWORDS = {
+    direction_id: [term for concept in concepts for term in concept]
+    for direction_id, concepts in DIRECTION_CONCEPTS.items()
+}
+
+DIRECTION_HINT_BONUS = 24.0
+CONCEPT_MATCH_POINTS = 12.0
+TITLE_MATCH_BONUS = 4.0
+MAX_KEYWORD_SCORE = 48.0
+
 AD_KEYWORDS = [
+    # Chinese promo / course / PR signals
     "限时",
     "训练营",
     "报名",
@@ -169,6 +123,16 @@ AD_KEYWORDS = [
     "赞助",
     "咨询",
     "白皮书下载",
+    # English promo / webinar / PR signals
+    "sponsored",
+    "register now",
+    "free webinar",
+    "limited time offer",
+    "book a demo",
+    "press release",
+    "partner content",
+    "paid post",
+    "sign up for our webinar",
 ]
 
 CLAIM_MARKERS = [
@@ -191,37 +155,56 @@ CLAIM_MARKERS = [
     "验证",
 ]
 
+EVIDENCE_BONUS = {
+    "代码/开源项目": 16.0,
+    "论文/研究": 16.0,
+    "官方/产品更新": 15.0,
+    "安全公告/漏洞通报": 12.0,
+    "观点/转述": 12.0,
+    "视频/社群讨论": 9.0,
+    "社区议题/Issue": 4.0,
+}
+
+CVE_RE = re.compile(r"\bcve-\d{4}-\d+\b", re.IGNORECASE)
+
 
 def score_item(item, source_priority: int = 50) -> ScoredItem:
-    text = f"{item.title}\n{item.content_or_excerpt}\n{item.url}".lower()
-    direction_scores = {}
-    for direction_id, keywords in DIRECTION_KEYWORDS.items():
-        score = 0.0
-        for keyword in keywords:
-            if keyword.lower() in text:
-                score += 12.0
-        if direction_id in item.direction_hints:
-            score += 35.0
-        direction_scores[direction_id] = score
+    title_clean = clean_text(item.title).lower()
+    body_clean = clean_text(item.content_or_excerpt).lower()
+    text = f"{title_clean}\n{body_clean}"
 
-    primary_direction = max(direction_scores, key=direction_scores.get)
-    if direction_scores[primary_direction] == 0:
-        primary_direction = item.direction_hints[0] if item.direction_hints else "macro_ai"
+    direction_scores: Dict[str, float] = {}
+    for direction_id, concepts in DIRECTION_CONCEPTS.items():
+        keyword_points = 0.0
+        for concept in concepts:
+            matched_body = any(_term_matches(term, text) for term in concept)
+            if not matched_body:
+                continue
+            matched_title = any(_term_matches(term, title_clean) for term in concept)
+            keyword_points += CONCEPT_MATCH_POINTS + (TITLE_MATCH_BONUS if matched_title else 0.0)
+        keyword_points = min(keyword_points, MAX_KEYWORD_SCORE)
+        hint_points = DIRECTION_HINT_BONUS if direction_id in item.direction_hints else 0.0
+        direction_scores[direction_id] = keyword_points + hint_points
 
-    ad_hits = [keyword for keyword in AD_KEYWORDS if keyword.lower() in text]
+    primary_direction = _pick_primary_direction(direction_scores, item.direction_hints)
+
+    ad_hits = [keyword for keyword in AD_KEYWORDS if _term_matches(keyword.lower(), text)]
     ad_penalty = 35.0 if len(ad_hits) >= 3 else 18.0 if ad_hits else 0.0
-    duplicate_penalty = max(0, item.duplicate_count - 1) * 8.0
+
+    corroborating = getattr(item, "corroborating_sources", ()) or ()
+    distinct_sources = max(1, len(corroborating))
+    corroboration_bonus = min(12.0, (distinct_sources - 1) * 4.0)
+
     evidence_type = infer_evidence_type(item)
     core_argument = extract_core_argument(item)
-    evidence_bonus = {
-        "代码/开源项目": 20.0,
-        "论文/研究": 18.0,
-        "安全公告/漏洞通报": 16.0,
-        "官方/产品更新": 14.0,
-        "视频/社群讨论": 8.0,
-        "观点/转述": 4.0,
-    }[evidence_type]
-    score = source_priority * 0.35 + direction_scores[primary_direction] + evidence_bonus - ad_penalty - duplicate_penalty
+    evidence_bonus = EVIDENCE_BONUS.get(evidence_type, 10.0)
+    score = (
+        source_priority * 0.35
+        + direction_scores[primary_direction]
+        + evidence_bonus
+        + corroboration_bonus
+        - ad_penalty
+    )
 
     return ScoredItem(
         source_id=item.source_id,
@@ -234,6 +217,9 @@ def score_item(item, source_priority: int = 50) -> ScoredItem:
         direction_hints=item.direction_hints,
         cluster_id=item.cluster_id,
         duplicate_count=item.duplicate_count,
+        item_kind=getattr(item, "item_kind", ""),
+        corroborating_sources=corroborating,
+        canonical_key=getattr(item, "canonical_key", ""),
         primary_direction=primary_direction,
         score=round(max(score, 0.0), 2),
         evidence_type=evidence_type,
@@ -244,25 +230,56 @@ def score_item(item, source_priority: int = 50) -> ScoredItem:
     )
 
 
+def _pick_primary_direction(direction_scores: Dict[str, float], direction_hints: Tuple[str, ...]) -> str:
+    max_score = max(direction_scores.values(), default=0.0)
+    if max_score <= 0:
+        for hint in direction_hints:
+            if hint in DIRECTIONS:
+                return hint
+        return "macro_ai"
+
+    def rank(direction_id: str) -> Tuple[float, int, int]:
+        in_hints = 1 if direction_id in direction_hints else 0
+        hint_rank = -direction_hints.index(direction_id) if in_hints else -99
+        return (direction_scores[direction_id], in_hints, hint_rank)
+
+    return max(direction_scores, key=rank)
+
+
 def infer_evidence_type(item) -> str:
-    text = f"{item.source_type} {item.url} {item.title} {item.content_or_excerpt}".lower()
+    item_kind = getattr(item, "item_kind", "")
+    url_lower = (item.url or "").lower()
+    content_lower = clean_text(f"{item.title} {item.content_or_excerpt}").lower()
+
+    if item_kind == "issue" or (item.source_type == "github" and "/issues/" in url_lower):
+        return "社区议题/Issue"
     if (
-        "ics-advisories" in text
-        or "cisa ics" in text
-        or "cve-" in text
-        or "vulnerability" in text
-        or "漏洞" in text
+        "ics-advisories" in url_lower
+        or "cisa ics" in content_lower
+        or CVE_RE.search(content_lower) is not None
+        or "工控漏洞" in content_lower
+        or "工业漏洞" in content_lower
     ):
         return "安全公告/漏洞通报"
-    if item.source_type == "github" or "github.com" in text:
+    if item.source_type == "github" or item_kind == "release" or "github.com/" in url_lower:
         return "代码/开源项目"
-    if item.source_type in {"arxiv", "openalex"} or "arxiv.org" in text or "paper" in text or "论文" in text:
+    if (
+        item.source_type in {"arxiv", "openalex"}
+        or "arxiv.org/" in url_lower
+        or "doi.org/" in url_lower
+        or _term_matches("preprint", content_lower)
+        or _term_matches("arxiv", content_lower)
+        or "论文" in content_lower
+    ):
         return "论文/研究"
-    if re.search(r"\b(repo|repository)\b", text):
+    if re.search(r"\b(repo|repository)\b", content_lower):
         return "代码/开源项目"
-    if item.source_type in {"bilibili", "x", "zsxq", "manual"}:
+    if item.source_type in {"bilibili", "x", "zsxq", "manual", "reddit"}:
         return "视频/社群讨论"
-    if any(token in text for token in ["official", "release", "changelog", "blog", "公告", "发布"]):
+    if any(
+        _term_matches(token, content_lower)
+        for token in ("official", "release", "changelog", "announcing", "introducing", "公告", "发布")
+    ):
         return "官方/产品更新"
     return "观点/转述"
 
@@ -333,7 +350,7 @@ def _recommendation_reason(item, direction_id: str, evidence_type: str, has_ad_r
 
 
 def infer_novelty_signal(item) -> str:
-    text = f"{item.title}\n{item.content_or_excerpt}".lower()
+    text = clean_text(f"{item.title}\n{item.content_or_excerpt}").lower()
     if any(token in text for token in ["benchmark", "evaluat", "bench", "测评", "评估"]):
         return "提供了可比较的评测或 benchmark 线索"
     if any(token in text for token in ["release", "changelog", "version", "发布", "更新"]):
@@ -341,7 +358,7 @@ def infer_novelty_signal(item) -> str:
     if any(token in text for token in ["we propose", "introduce", "提出", "新方法"]):
         return "包含新的方法、框架或问题表述"
     if item.source_type == "github":
-        return "来自可落地验证的开源实现或 issue 讨论"
+        return "来自可落地验证的开源实现或 release 更新"
     if item.source_type in {"arxiv", "openalex"}:
         return "来自近期论文，适合作为前沿假设输入"
     return "相对现有源池有新的事实或论述增量"

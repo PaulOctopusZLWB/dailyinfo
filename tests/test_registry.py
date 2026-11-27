@@ -65,3 +65,34 @@ sources:
 
     with pytest.raises(RegistryError, match="unknown direction"):
         load_registry(registry_file)
+
+
+def test_registry_rejects_duplicate_enabled_urls(tmp_path: Path) -> None:
+    registry_file = tmp_path / "source_registry.yml"
+    registry_file.write_text(
+        """
+sources:
+  - id: feed-a
+    name: Feed A
+    type: rss
+    url: https://www.example.com/feed/
+    directions: [macro_ai]
+    language_hint: en
+    priority: 70
+    enabled: true
+    notes: A
+  - id: feed-b
+    name: Feed B
+    type: rss
+    url: http://example.com/feed
+    directions: [ai_agents]
+    language_hint: en
+    priority: 70
+    enabled: true
+    notes: B
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RegistryError, match="duplicate enabled source url"):
+        load_registry(registry_file)

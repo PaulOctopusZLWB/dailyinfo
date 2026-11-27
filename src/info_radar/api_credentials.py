@@ -27,7 +27,7 @@ CREDENTIAL_DEFINITIONS = (
         key="OPENALEX_API_KEY",
         label="OpenAlex API Key",
         cost="free",
-        readiness="planned",
+        readiness="active",
         recommended=True,
     ),
     CredentialDefinition(

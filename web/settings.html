@@ -87,7 +87,7 @@
               <span class="sourceCode">OA</span>
               <div>
                 <h3>OpenAlex API Key</h3>
-                <p>连接器待接入 · 免费</p>
+                <p>已接入 · 免费</p>
               </div>
             </div>
             <div class="credentialGuide">
@@ -134,7 +134,7 @@
               </div>
             </div>
             <div class="credentialGuide">
-              <p>没有现成额度就留空；我们会优先用免费的 Bluesky 公共接口补社交信号。</p>
+              <p>没有现成额度就留空；当前默认停用 X 源以避免按量计费和空跑。</p>
               <a href="https://docs.x.com/x-api/fundamentals/post-cap" target="_blank" rel="noreferrer">查看官方计费说明 ↗</a>
             </div>
             <div class="credentialControl">
@@ -173,10 +173,10 @@
           <h2 id="noKeyTitle">这些不用申请</h2>
         </div>
         <ul>
-          <li><strong>Bluesky</strong><span>公开作者 Feed 无需认证</span></li>
-          <li><strong>RSS / Atom</strong><span>直接读取</span></li>
-          <li><strong>arXiv</strong><span>无需密钥，当前是连接稳定性问题</span></li>
-          <li><strong>YouTube 频道 Feed</strong><span>无需 Data API Key</span></li>
+          <li><strong>RSS / Atom</strong><span>直接读取（支持条件缓存与关键词过滤）</span></li>
+          <li><strong>arXiv</strong><span>无需密钥（按 1 req / 3.2s 限速队列抓取）</span></li>
+          <li><strong>GitHub Releases</strong><span>公开只读可用；配置 Token 可提高配额</span></li>
+          <li><strong>手工导入 / 剪藏</strong><span>通过 <code>info-radar clip</code> 写入本地收件箱</span></li>
         </ul>
       </section>
 

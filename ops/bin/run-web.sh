@@ -13,6 +13,7 @@ if [[ "$SCRIPT_DIR" == "$RUNTIME_DIR" && -x "$RUNTIME_DIR/.venv/bin/python" ]]; 
     --port "${INFO_RADAR_PORT:-8787}" \
     --reports-dir "${INFO_RADAR_REPORTS_DIR:-$RUNTIME_DIR/published}" \
     --static-dir "${INFO_RADAR_STATIC_DIR:-$RUNTIME_DIR/app/web}" \
+    --analytics-path "${INFO_RADAR_ANALYTICS_PATH:-$RUNTIME_DIR/analytics/events.jsonl}" \
     --credentials-path "${INFO_RADAR_CREDENTIALS_PATH:-$RUNTIME_DIR/.env}"
 fi
 
@@ -28,6 +29,7 @@ if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
     --port "${INFO_RADAR_PORT:-8787}" \
     --reports-dir "${INFO_RADAR_REPORTS_DIR:-$PROJECT_DIR/.info_radar/published}" \
     --static-dir "${INFO_RADAR_STATIC_DIR:-$PROJECT_DIR/web}" \
+    --analytics-path "${INFO_RADAR_ANALYTICS_PATH:-$PROJECT_DIR/.info_radar/analytics/events.jsonl}" \
     --credentials-path "${INFO_RADAR_CREDENTIALS_PATH:-$PROJECT_DIR/.env}"
 fi
 
@@ -36,4 +38,5 @@ exec uv run info-radar web \
   --port "${INFO_RADAR_PORT:-8787}" \
   --reports-dir "${INFO_RADAR_REPORTS_DIR:-$PROJECT_DIR/.info_radar/published}" \
   --static-dir "${INFO_RADAR_STATIC_DIR:-$PROJECT_DIR/web}" \
+  --analytics-path "${INFO_RADAR_ANALYTICS_PATH:-$PROJECT_DIR/.info_radar/analytics/events.jsonl}" \
   --credentials-path "${INFO_RADAR_CREDENTIALS_PATH:-$PROJECT_DIR/.env}"

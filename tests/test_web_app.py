@@ -447,3 +447,64 @@ def test_static_reader_page_is_served(tmp_path: Path) -> None:
     assert 'aria-label="收藏"' not in js
     assert 'aria-label="打开"' not in js
     assert "iconRow" not in js
+
+
+def test_web_api_hardening_date_validation_analytics_caps_dedup_and_ops_health(tmp_path: Path) -> None:
+    reports_dir = tmp_path / "published"
+    analytics_path = tmp_path / "analytics" / "events.jsonl"
+    write_report(reports_dir, "2026-11-27", "2026-11-27 信息雷达晨报")
+    client = TestClient(
+        create_app(
+            reports_dir=reports_dir,
+            static_dir=None,
+            analytics_path=analytics_path,
+            settings_local_only=False,
+        )
+    )
+
+    # Path traversal / malformed date must be rejected
+    assert client.get("/api/reports/..%2Fsecret").status_code in (400, 404)
+    assert client.get("/api/reports/not-a-date").status_code == 400
+
+    # Malformed analytics payload returns 400, not 500
+    assert client.post("/api/analytics/events", content=b"{bad-json").status_code == 400
+    assert client.post("/api/analytics/events", json={"events": [{"event_type": "page_view"}] * 101}).status_code == 400
+
+    # Duplicate event_id is deduplicated; test sessions excluded and heartbeats capped in summary()
+    res = client.post(
+        "/api/analytics/events",
+        json={
+            "events": [
+                {
+                    "event_type": "page_heartbeat",
+                    "event_id": "dup-1",
+                    "session_id": "reader-1",
+                    "report_date": "2026-11-27",
+                    "duration_ms": 90_000,
+                },
+                {
+                    "event_type": "page_heartbeat",
+                    "event_id": "dup-1",
+                    "session_id": "reader-1",
+                    "report_date": "2026-11-27",
+                    "duration_ms": 90_000,
+                },
+                {
+                    "event_type": "source_open",
+                    "event_id": "test-ev-1",
+                    "session_id": "manual-test-check",
+                    "report_date": "2026-11-27",
+                    "item_id": "E1",
+                },
+            ]
+        },
+    )
+    assert res.status_code == 200
+    assert res.json() == {"accepted": 2}
+    summary = client.get("/api/analytics/summary", params={"date": "2026-11-27"}).json()
+    assert summary["page_active_ms"] == 15_000
+    assert summary["source_opens"] == 0
+
+    ops = client.get("/api/ops/health").json()
+    assert ops["report_count"] == 1
+    assert ops["latest_report_date"] == "2026-11-27"

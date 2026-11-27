@@ -669,7 +669,7 @@ function renderEvidenceList(report) {
         .join(" / ");
       const risk = item.ad_risk ? ` · ${item.ad_risk}` : "";
       return `
-        <a class="evidenceRow" id="${escapeHtml(item.id || "")}" href="${escapeAttribute(item.url || "#")}" target="_blank" rel="noopener" data-evidence-id="${escapeHtml(item.id || "")}" data-source-category="${escapeHtml(item.source_category || "")}">
+        <a class="evidenceRow" id="${escapeHtml(item.id || "")}" href="${escapeAttribute(item.url || "#")}" target="_blank" rel="noopener" data-evidence-id="${escapeHtml(item.id || "")}" data-direction-id="${escapeHtml(direction.id)}" data-source-category="${escapeHtml(item.source_category || "")}">
           <span class="evId">${escapeHtml(item.id || "")}</span>
           <span>
             <span class="evTitle">${escapeHtml(item.title || item.url || "未命名来源")}</span>
