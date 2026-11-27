@@ -57,7 +57,7 @@ LOCK_INFO="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$SELECTED_HOST" \
 
 SYNC_STATUS="skipped"
 if (( REMOTE_RC == 0 && SYNC_LOCAL == 1 )); then
-  if "$SCRIPT_DIR/pull-obsidian-from-host.sh" >/dev/null 2>&1; then
+  if "$SCRIPT_DIR/pull-obsidian-from-host.sh" --ssh-alias "$SELECTED_HOST" >/dev/null 2>&1; then
     SYNC_STATUS="synced"
   else
     SYNC_STATUS="sync_failed"
