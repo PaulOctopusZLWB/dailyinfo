@@ -4,7 +4,7 @@ Info Radar v0 是一个本地优先的手动决策雷达。它读取候选源池
 
 仓库只归档服务代码、源注册表、测试、前端读者页和运维脚本；真实 token、已发布 JSON、阅读行为日志、候选包和业务日报都留在本机 `.env` 或 `.info_radar/`，不会提交到 git。
 
-正式日报不由 `run` 直接生成。日报必须经过 Codex/LLM/人工二次加工后，再用 `publish` 写入本机配置的输出目录。正式加工必须遵守 `config/processing_prompt.md`；它定义中文化、可读性和反套话质量门。
+正式日报不由 `run` 直接生成。日报必须经过 Codex/LLM/人工二次加工后，再用 `publish` 写入本机配置的输出目录。正式加工必须遵守 `config/processing_prompt.md`；它定义中文化、可读性和反套话质量门。若本机存在 gitignored 的 `.info_radar/judgment_context.md`（可参考 `config/judgment_context.example.md`），加工器会以它作为最高优先级判断上下文，决定相关性筛选、「对我们的影响」落点与术语口径，避免把私有产品规划提交到公开仓库。
 
 ## Bootstrap
 
@@ -190,6 +190,12 @@ INFO_RADAR_ALLOWED_CLIENT_NETS=127.0.0.0/8,::1/128,10.0.0.0/8 ./ops/bin/run-web.
 ```
 
 脚本不删除本地文件；覆盖前的版本保存在 Vault 内 `.info-radar-pull-backups/`。可先用 `--dry-run` 验证。主机 IP 变化时只需更新 `remote.env`，无需修改仓库脚本或 automation。
+
+若需要把本机私有判断上下文 `.info_radar/judgment_context.md` 同步到托管节点（不经由公开 Git 仓库），运行：
+
+```bash
+./ops/bin/sync-context-to-host.sh --ssh-alias <host-alias>
+```
 
 读者页会记录匿名阅读行为，供维护者复盘信息质量；统计结果不会自动回写读者页推荐或内容排序。事件写入 `.info_radar/analytics/events.jsonl`，默认只保存匿名 session/visit、页面与卡片有效停留、深读和来源打开、筛选搜索，以及最多 120 字的划取摘要，不保存用户姓名或完整鼠标轨迹。`GET /api/analytics/recent?days=7` 仅允许本机访问，用于查看按真实活动日期聚合的访问、显式行为、热点和数据质量提示。
 

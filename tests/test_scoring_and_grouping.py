@@ -357,3 +357,36 @@ def test_grouping_routes_overflow_items_to_secondary_direction() -> None:
     assert len(grouped["macro_ai"]) == 10
     assert len(grouped["ai_philosophy"]) == 1
     assert grouped["ai_philosophy"][0].url == "https://example.com/macro-10"
+
+
+def test_scoring_recognizes_process_control_drift_and_deterministic_agent_concepts() -> None:
+    mpc_item = make_item(
+        "Closed-loop MPC and soft sensor deployment across an air-gapped OT/IT boundary",
+        "https://example.com/mpc-soft-sensor",
+        excerpt="Model predictive control, ISA-106 batch control, PID tuning, and shadow mode on a process historian.",
+    )
+    assert score_item(mpc_item, source_priority=78).primary_direction == "industrial_ai"
+
+    drift_item = make_item(
+        "Test-time adaptation under concept drift with conformal prediction",
+        "https://arxiv.org/abs/2612.01234",
+        source_type="arxiv",
+        excerpt="Zero-shot forecasting with causal discovery and steady-state detection for non-stationary sequences.",
+    )
+    assert score_item(drift_item, source_priority=82).primary_direction == "temporal"
+
+    harness_item = make_item(
+        "Durable workflow engine and agent harness with deterministic execution guardrails",
+        "https://github.com/example/agent-harness",
+        source_type="github",
+        excerpt="Approval gate, human-in-the-loop checkpointing, least privilege, and audit trail.",
+    )
+    assert score_item(harness_item, source_priority=80).primary_direction == "ai_agents"
+
+    dynamics_item = make_item(
+        "Step response identification and MPPI optimal control for grey-box hybrid modeling",
+        "https://arxiv.org/abs/2612.05678",
+        source_type="arxiv",
+        excerpt="Physics-informed state observer and transfer function estimation under partial observations.",
+    )
+    assert score_item(dynamics_item, source_priority=85).primary_direction == "dynamical_systems"

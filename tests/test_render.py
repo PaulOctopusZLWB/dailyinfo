@@ -55,3 +55,14 @@ def test_write_markdown_creates_obsidian_directory(tmp_path: Path) -> None:
     assert '  - "artifact/information-radar"' in report
     assert "> 数据截止与发布校验：" in report
     assert "# report\n\n> 数据截止与发布校验：" in report
+
+
+def test_write_markdown_supports_custom_project_env_override(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("INFO_RADAR_PROJECT", "PlatformX")
+    monkeypatch.setenv("INFO_RADAR_PROJECT_TAG", "project/platform-x")
+    output_dir = tmp_path / "Obsidian" / "信息雷达"
+    path = write_markdown(output_dir, "2026-12-15", "# report")
+
+    report = path.read_text(encoding="utf-8")
+    assert 'project: "PlatformX"' in report
+    assert '  - "project/platform-x"' in report

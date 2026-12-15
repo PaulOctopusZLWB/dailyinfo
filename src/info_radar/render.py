@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -12,10 +13,12 @@ from info_radar.scoring import clean_text
 
 CANDIDATE_MD_EXCERPT_LIMIT = 1000
 CANDIDATE_JSON_EXCERPT_LIMIT = 2400
+DEFAULT_JUDGMENT_CONTEXT_PATH = ".info_radar/judgment_context.md"
 
 PROCESSING_PROTOCOL = {
     "version": "deep_reading_v2",
     "quality_contract": "config/processing_prompt.md",
+    "judgment_context": DEFAULT_JUDGMENT_CONTEXT_PATH,
     "required_sections": ["核心阅读区", "深度阅读区", "证据区"],
     "link_contract": {
         "core_to_deep": "C -> D",
@@ -110,7 +113,7 @@ def _obsidian_report(markdown: str, report_date: str, published_at: str) -> str:
             'status: "reference"',
             f'date: "{report_date}"',
             "description:",
-            'project: "FDE"',
+            "project:",
         )
         missing = [field for field in required if field not in header]
         if missing:
@@ -119,18 +122,20 @@ def _obsidian_report(markdown: str, report_date: str, published_at: str) -> str:
 
     description = _radar_description(text, report_date)
     updated = published_at[:10]
+    project_name = os.environ.get("INFO_RADAR_PROJECT", "FDE").strip() or "FDE"
+    project_tag = os.environ.get("INFO_RADAR_PROJECT_TAG", "project/fde").strip() or "project/fde"
     frontmatter = "\n".join(
         [
             "---",
             f'title: "{report_date} 信息雷达"',
             'type: "information-radar"',
-            'project: "FDE"',
+            f"project: {json.dumps(project_name, ensure_ascii=False)}",
             'status: "reference"',
             f'date: "{report_date}"',
             f'updated: "{updated}"',
             f"description: {json.dumps(description, ensure_ascii=False)}",
             "tags:",
-            '  - "project/fde"',
+            f"  - {json.dumps(project_tag, ensure_ascii=False)}",
             '  - "domain/knowledge-management"',
             '  - "artifact/information-radar"',
             f'generated_on: "{published_at}"',
@@ -183,13 +188,14 @@ def render_candidate_packet_markdown(report_date, grouped_items, summaries, fail
         "",
         "- 这是 staging 候选包，不是最终日报。",
         "- 正式加工前必须完整读取 config/processing_prompt.md，并以 2026-08-19 信息雷达作为可读性基线。",
+        "- 若本机存在 .info_radar/judgment_context.md（私有判断上下文，不提交仓库），必须先完整读取，并以其作为相关性筛选、「对我们的影响」落点、术语口径与结论升格的最高优先级依据；若其他旧索引或历史快照与之冲突，以 .info_radar/judgment_context.md 为准。",
         "- 不要把本候选包原样写入 Obsidian。",
         "- 最终 Obsidian 晨报必须分成「核心阅读区」「深度阅读区」「证据区」。",
         "- 核心阅读区只服务每天早上快速阅读：只放中文、加工提炼后的重点判断，不放原始摘录。",
         "- 核心阅读区不设固定条数上限；在每个方向内优先离散内部不同论点，选择最不同、最有信息增量的判断沉淀下来。",
         "- 不要把 8-10 个来源硬合并成一个大判断；如果同方向有多条不同机制链，应拆成多条核心判断。",
         "- 深度阅读区是一源一卡：只写高价值源自己的核心提炼，不做多源总结，不复述原文。",
-        "- 每张深度阅读卡必须分成 `核心论点：...` 和 `对我们的影响：...` 两节；前者只写来源自身主张，后者写对 FDE/工业预测/信息雷达/个人上下文等内部决策的影响。",
+        "- 每张深度阅读卡必须分成 `核心论点：...` 和 `对我们的影响：...` 两节；前者只写来源自身主张，后者优先落到 `.info_radar/judgment_context.md` 定义的当前产品/架构/未决事项（未配置时写对工业智能与控制平台、时序预测、Agent 工程、信息雷达或个人上下文等内部决策的影响）。",
         "- 证据区只做回溯：保留 URL、来源ID、来源类型、发布时间、方向、软文风险和重复/聚类信息。",
         "- 证据区必须写读者友好的来源分类，例如 `学术论文`、`播客/访谈`、`个人观点`、`企业发布`、`开源项目`、`安全公告`、`新闻/政策`。",
         "- 链接契约：核心阅读区只能链接到深度阅读区 D 卡；深度阅读区 D 卡必须链接到证据区 E 卡；证据区 E 卡再保留原始 URL。",
